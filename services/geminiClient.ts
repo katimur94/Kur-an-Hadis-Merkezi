@@ -26,9 +26,10 @@ export const generateViaProxy = async (request: GenerateContentRequest): Promise
     try {
         return await generateOnce(request);
     } catch (err) {
-        // Überlastung (503) ist bei Gemini oft nur kurz: einmal nach 2 s erneut versuchen.
-        if (err instanceof ProxyHttpError && err.status === 503) {
-            await new Promise(r => setTimeout(r, 2000));
+        // Überlastung (503) oder ein hängender Aufruf (504) ist bei Gemini oft nur kurz:
+        // einmal erneut versuchen (im Test klappte der zweite Versuch in 1–2 s).
+        if (err instanceof ProxyHttpError && (err.status === 503 || err.status === 504)) {
+            await new Promise(r => setTimeout(r, err.status === 503 ? 2000 : 300));
             return generateOnce(request);
         }
         throw err;

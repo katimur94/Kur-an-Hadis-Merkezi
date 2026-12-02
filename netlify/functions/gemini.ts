@@ -25,6 +25,7 @@ const MAX_OUTPUT_TOKENS = 16384;
 // Netlify beendet die Funktion nach etwa 30 s mit einem unklaren Fehler. Vorher
 // selbst abbrechen, damit der Nutzer eine verständliche Meldung bekommt.
 const REQUEST_TIMEOUT_MS = 26_000;
+const SHORT_REQUEST_TIMEOUT_MS = 12_000;
 
 // Einfache Mengenbegrenzung pro IP und warmer Instanz (best effort, kein Login nötig).
 const RATE_PER_MINUTE = 20;
@@ -155,7 +156,10 @@ export default async (req: Request, context?: { ip?: string }): Promise<Response
     try {
         const response = await Promise.race([
             ai.models.generateContent({ model, contents, config: safeConfig }),
-            new Promise<never>((_, reject) => setTimeout(() => reject(new Error('PROXY_TIMEOUT')), REQUEST_TIMEOUT_MS)),
+            new Promise<never>((_, reject) => setTimeout(() => reject(new Error('PROXY_TIMEOUT')),
+                // Kurze Anfragen brauchen normalerweise 1–3 s. Hängt Gemini, lieber früh abbrechen,
+                // damit der Browser es sofort noch einmal versuchen kann.
+                (safeConfig.maxOutputTokens as number) <= 1024 ? SHORT_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS)),
         ]);
         return jsonResponse(200, { text: response.text ?? '' }, corsHeaders);
     } catch (err: any) {

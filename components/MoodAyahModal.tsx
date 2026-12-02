@@ -42,6 +42,7 @@ const MoodAyahModal: React.FC<MoodAyahModalProps> = ({ isOpen, setIsOpen, onGoTo
     const [result, setResult] = useState<any>(null);
     const [selectedMood, setSelectedMood] = useState<string>('');
     const [isNavigating, setIsNavigating] = useState(false);
+    const [errorDetail, setErrorDetail] = useState('');
     const ai = useRef(getGeminiClient());
 
     const fetchAyahForMood = async (moodQuery: string, label: string) => {
@@ -65,7 +66,7 @@ Ayet metnini veya mealini YAZMA; metin Kur'an veri tabanından eklenecek. Sure v
             const response = await ai.current.models.generateContent({
                 model: await getGeminiModel(),
                 contents: prompt,
-                config: { temperature: 0.7 }
+                config: { temperature: 0.7, responseMimeType: 'application/json', maxOutputTokens: 1024 }
             });
 
             const jsonMatch = response.text.match(/\{[\s\S]*\}/);
@@ -87,6 +88,7 @@ Ayet metnini veya mealini YAZMA; metin Kur'an veri tabanından eklenecek. Sure v
             setStatus('result');
         } catch (error) {
             console.error(error);
+            setErrorDetail(error instanceof Error ? error.message : '');
             setStatus('error');
         }
     };
@@ -194,7 +196,8 @@ Ayet metnini veya mealini YAZMA; metin Kur'an veri tabanından eklenecek. Sure v
                     {status === 'error' && (
                         <div className="text-center py-20 flex flex-col items-center">
                             <div className="text-5xl mb-4">⚠️</div>
-                            <p className="text-red-500 font-bold text-lg mb-6">Bir hata oluştu veya yapay zeka bağlantısı kurulamadı.</p>
+                            <p className="text-red-500 font-bold text-lg mb-2">Bir hata oluştu veya yapay zeka bağlantısı kurulamadı.</p>
+                            {errorDetail && <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">{errorDetail}</p>}
                             <button onClick={() => setStatus('idle')} className="px-8 py-3 bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-gray-200 font-bold rounded-xl border border-gray-200 dark:border-gray-700 hover:bg-gray-200 transition-colors shadow-sm">Geri Git ve Yeniden Dene</button>
                         </div>
                     )}
