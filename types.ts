@@ -66,6 +66,8 @@ export interface VerifiedHadith {
     displayNumber: string;   // Nummer, wie sie in Büchern/sunnah.com steht
     arabicText: string;
     turkishText?: string;
+    /** Erläuterung/Şerh, die in der Übersetzungsdatei an den Hadis angehängt ist. */
+    turkishCommentary?: string;
     englishText?: string;
     grades: { name: string; grade: string }[];
     gradeClass: HadithGradeClass;

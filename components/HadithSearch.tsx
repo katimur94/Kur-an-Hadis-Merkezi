@@ -297,10 +297,12 @@ const HadithSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
             setHistory(prev => prev.map(item =>
                 item.id === currentHistoryId ? { ...item, responses: [...item.responses, aiResponse] } : item
             ));
+            return true;
         } catch (err) {
             console.error("Hadith search error:", err);
             const message = err instanceof Error && err.message ? err.message : '';
             setError(`Hadisler getirilirken bir hata oluştu. ${message} Lütfen tekrar deneyin.`.replace(/\s+/g, ' ').trim());
+            return false;
         } finally {
             setIsLoading(false);
         }
@@ -323,11 +325,13 @@ const HadithSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
         const newUserMessage: Message = { role: 'user', content: userInput };
         setMessages([newUserMessage]);
 
-        await getAIResponse(userInput, false, newHistoryItem.id);
+        const question = userInput;
+        setUserInput('');
+        const ok = await getAIResponse(question, false, newHistoryItem.id);
         // Fehlgeschlagene Anfragen hinterlassen sonst dauerhaft leere,
         // nicht anklickbare Einträge in der History.
         setHistory(prev => prev.filter(item => item.id !== newHistoryItem.id || item.responses.length > 0));
-        setUserInput('');
+        if (!ok) setUserInput(question);
     };
 
     const handleShowMore = async () => {
@@ -641,8 +645,9 @@ const HadithSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
 
                     {isLoading && (
                         <div className="flex justify-start">
-                            <div className="max-w-lg lg:max-w-2xl px-4 py-3 rounded-xl bg-white dark:bg-gray-800 shadow-md">
+                            <div className="max-w-lg lg:max-w-2xl px-4 py-3 rounded-xl bg-white dark:bg-gray-800 shadow-md flex items-center gap-3" role="status" aria-live="polite">
                                 <Spinner />
+                                <p className="text-sm text-gray-600 dark:text-gray-400">Hadis veri tabanında aranıyor, en uygunları seçiliyor… (10–20 sn)</p>
                             </div>
                         </div>
                     )}

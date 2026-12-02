@@ -313,11 +313,12 @@ const FiqhChat: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
             };
             setHistory(prev => [newHistoryItem, ...prev]);
             setActiveHistoryId(newHistoryItem.id);
-
+            return true;
         } catch (err) {
             console.error("AI Error:", err);
             const message = err instanceof Error && err.message ? err.message : '';
             setError(`Cevap alınırken bir hata oluştu. ${message} Lütfen tekrar deneyin.`.replace(/\s+/g, ' ').trim());
+            return false;
         } finally {
             setIsLoading(false);
         }
@@ -330,8 +331,11 @@ const FiqhChat: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
         setActiveHistoryId(null);
         const newUserMessage: Message = { role: 'user', content: userInput };
         setMessages([newUserMessage]);
-        await getAIResponse(userInput);
+        const question = userInput;
         setUserInput('');
+        const ok = await getAIResponse(question);
+        // Bei einem Fehler die Frage wieder ins Feld setzen, damit man nur erneut senden muss.
+        if (!ok) setUserInput(question);
     };
 
     const handleClearHistory = () => {
@@ -636,8 +640,9 @@ const FiqhChat: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
 
                     {isLoading && (
                         <div className="flex justify-start">
-                            <div className="max-w-2xl px-4 py-3 rounded-xl bg-white dark:bg-gray-800 shadow-md">
+                            <div className="max-w-2xl px-4 py-3 rounded-xl bg-white dark:bg-gray-800 shadow-md flex items-center gap-3" role="status" aria-live="polite">
                                 <Spinner />
+                                <p className="text-sm text-gray-600 dark:text-gray-400">Ayet ve hadis delilleri aranıyor, cevap hazırlanıyor… (20–40 sn)</p>
                             </div>
                         </div>
                     )}

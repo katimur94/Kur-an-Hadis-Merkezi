@@ -56,7 +56,7 @@ Kullanıcının sorusu: "${question}"
 
 Görev:
 - "keywords": Konuyu en iyi yakalayan 6-12 arama kelimesi üret. Hem İngilizce (hadis çevirilerinde geçen kelimeler, örn: prayer, fasting, traveler, intention) hem Türkçe kök kelimeler (örn: namaz, oruç, yolcu, niyet) olsun. Tek kelimeler kullan, cümle kurma. İsim (kişi adı) kullanma.${withQuran ? `
-- "quranRefs": Bu soruyla DOĞRUDAN ilgili, emin olduğun en fazla 4 ayeti "sure:ayet" biçiminde yaz (örn: "2:183"). Emin değilsen boş bırak. Ayet metni yazma.` : ''}`;
+- "quranRefs": Bu soruyla DOĞRUDAN ilgili, emin olduğun en fazla 4 ayeti SADECE RAKAMLA "sure:ayet" biçiminde yaz (örn: "2:183", "4:101"; sure adı yazma). Emin değilsen boş bırak. Ayet metni yazma.` : ''}`;
 
     const plan = await generateJson<SearchPlan>(prompt, { type: Type.OBJECT, properties, required: ['keywords'] }, { maxTokens: 1024, temperature: 0.1 });
     const keywords = (plan.keywords ?? []).filter(k => typeof k === 'string' && k.trim()).slice(0, 14);
@@ -72,7 +72,7 @@ Görev:
 // 2. Auswahl aus echten Kandidaten
 // ---------------------------------------------------------------------------
 const formatCandidate = (c: HadithCandidate, label: string) =>
-    `[${label}] ${HADITH_BOOKS[c.book]?.short ?? c.book} ${c.arabicNumber} (${c.gradeClass})\nTR: ${clip(c.tr || '-', 450)}\nEN: ${clip(c.en || '-', 450)}`;
+    `[${label}] ${HADITH_BOOKS[c.book]?.short ?? c.book} ${c.arabicNumber} (${c.gradeClass})\nTR: ${clip(c.tr || '-', 450)}\nEN: ${clip(c.en || '-', c.tr ? 200 : 450)}`;
 
 interface Selection { selected: { id: string; note: string }[] }
 
@@ -178,7 +178,7 @@ export const answerFiqhQuestion = async (question: string): Promise<FiqhResponse
     const plan = await planSearch(question, true);
 
     const [hadithResult, ayahs] = await Promise.all([
-        searchHadithCandidates(plan.keywords, { limit: 18 }).catch(() => ({ total: 0, candidates: [] as HadithCandidate[] })),
+        searchHadithCandidates(plan.keywords, { limit: 14 }).catch(() => ({ total: 0, candidates: [] as HadithCandidate[] })),
         settleAll((plan.quranRefs ?? []).map(ref => fetchVerifiedAyah(ref))),
     ]);
     const candidates = hadithResult.candidates;

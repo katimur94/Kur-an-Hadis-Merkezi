@@ -55,6 +55,7 @@ const useCopy = () => {
 export const VerifiedHadithCard: React.FC<{ hadith: VerifiedHadith; label?: string; id?: string }> = ({ hadith, label, id }) => {
     const [showArabic, setShowArabic] = useState(false);
     const [showGrades, setShowGrades] = useState(false);
+    const [showCommentary, setShowCommentary] = useState(false);
     const { copied, copy } = useCopy();
     const grade = GRADE_LABELS[hadith.gradeClass] ?? GRADE_LABELS.unknown;
     const mainText = hadith.turkishText || hadith.englishText;
@@ -90,6 +91,18 @@ export const VerifiedHadithCard: React.FC<{ hadith: VerifiedHadith; label?: stri
                     <p className="text-gray-800 dark:text-gray-200 leading-relaxed">
                         <HighlightableText>{mainText}</HighlightableText>
                     </p>
+                    {hadith.turkishText && hadith.turkishCommentary && (
+                        <div>
+                            <button type="button" onClick={() => setShowCommentary(v => !v)} aria-expanded={showCommentary} className="min-h-11 text-sm font-semibold text-teal-700 dark:text-teal-400 hover:underline">
+                                {showCommentary ? 'Açıklamayı gizle' : 'Çevirmenin açıklamasını göster (şerh)'}
+                            </button>
+                            {showCommentary && (
+                                <p className="text-sm text-gray-600 dark:text-gray-400 leading-relaxed whitespace-pre-line border-l-2 border-gray-300 dark:border-gray-600 pl-3">
+                                    <HighlightableText>{hadith.turkishCommentary}</HighlightableText>
+                                </p>
+                            )}
+                        </div>
+                    )}
                     {!hadith.turkishText && (
                         <p className="text-xs text-gray-500 dark:text-gray-400">Bu hadisin Türkçe çevirisi veri tabanında yok; İngilizce çevirisi gösteriliyor.</p>
                     )}

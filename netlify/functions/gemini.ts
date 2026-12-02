@@ -22,6 +22,10 @@ const ALLOWED_MODELS = new Set<string>(MODEL_CANDIDATES);
 // Obergrenze für die Antwortlänge, damit einzelne Anfragen das Kontingent nicht leeren.
 const MAX_OUTPUT_TOKENS = 16384;
 
+// Netlify beendet die Funktion nach etwa 30 s mit einem unklaren Fehler. Vorher
+// selbst abbrechen, damit der Nutzer eine verständliche Meldung bekommt.
+const REQUEST_TIMEOUT_MS = 26_000;
+
 // Einfache Mengenbegrenzung pro IP und warmer Instanz (best effort, kein Login nötig).
 const RATE_PER_MINUTE = 20;
 const RATE_PER_DAY = 400;
@@ -144,13 +148,22 @@ export default async (req: Request, context?: { ip?: string }): Promise<Response
     safeConfig.maxOutputTokens = Number.isFinite(requestedMax) && requestedMax > 0
         ? Math.min(requestedMax, MAX_OUTPUT_TOKENS)
         : MAX_OUTPUT_TOKENS;
+    // Wenig "Nachdenken" halbiert die Antwortzeit (gemessen: 11 s → 5 s) und
+    // verhindert, dass lange Antworten in das Zeitlimit der Funktion laufen.
+    if (!safeConfig.thinkingConfig) safeConfig.thinkingConfig = { thinkingLevel: 'low' };
 
     try {
-        const response = await ai.models.generateContent({ model, contents, config: safeConfig });
+        const response = await Promise.race([
+            ai.models.generateContent({ model, contents, config: safeConfig }),
+            new Promise<never>((_, reject) => setTimeout(() => reject(new Error('PROXY_TIMEOUT')), REQUEST_TIMEOUT_MS)),
+        ]);
         return jsonResponse(200, { text: response.text ?? '' }, corsHeaders);
     } catch (err: any) {
         console.error('[gemini fn] generateContent failed', err);
         const raw = typeof err?.message === 'string' ? err.message : '';
+        if (raw === 'PROXY_TIMEOUT') {
+            return jsonResponse(504, { error: 'Yapay zekâ cevabı çok uzun sürdü. Lütfen soruyu biraz daha kısa sorup tekrar deneyin.' }, corsHeaders);
+        }
         if (/RESOURCE_EXHAUSTED|quota|429/i.test(raw)) {
             return jsonResponse(429, { error: 'Yapay zekâ kullanım kotası şu an dolu. Lütfen birkaç dakika sonra tekrar deneyin.' }, corsHeaders);
         }

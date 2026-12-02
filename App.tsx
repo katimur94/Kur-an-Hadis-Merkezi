@@ -44,10 +44,9 @@ const DAILY_AYAH_REFS = [
     '41:30', '49:10', '49:13', '50:16', '57:4', '59:18', '64:16', '65:3', '67:2', '93:5', '94:5', '94:6',
 ];
 // Günün Hadisi: Nevevî'nin Kırk Hadisi (42) und 40 Kudsî Hadis, täglich rotierend.
-const DAILY_HADITH_POOL: { book: 'nawawi' | 'qudsi'; n: number }[] = [
-    ...Array.from({ length: 42 }, (_, i) => ({ book: 'nawawi' as const, n: i + 1 })),
-    ...Array.from({ length: 40 }, (_, i) => ({ book: 'qudsi' as const, n: i + 1 })),
-];
+// Nur Nevevî: Für Kudsî 40 gibt es keine türkische Übersetzung in der Datenbank.
+const DAILY_HADITH_POOL: { book: 'nawawi' | 'qudsi'; n: number }[] =
+    Array.from({ length: 42 }, (_, i) => ({ book: 'nawawi' as const, n: i + 1 }));
 
 interface AyetInspiration {
     type: 'Ayet';
@@ -407,7 +406,7 @@ const App: React.FC = () => {
                 },
             };
             setInspiration(data);
-            try { localStorage.setItem('dailyInspirationV2', JSON.stringify({ date: today, data })); } catch { /* Speicher voll */ }
+            try { localStorage.setItem('dailyInspirationV3', JSON.stringify({ date: today, data })); } catch { /* Speicher voll */ }
         } catch (e) {
             console.error("Inspiration fetch error:", e);
             // Offline-Rückfall: fester, geprüfter Inhalt (Bakara 255; Nevevî 1).
@@ -628,7 +627,7 @@ const App: React.FC = () => {
             );
 
             const loadInspiration = () => {
-                const cached = localStorage.getItem('dailyInspirationV2');
+                const cached = localStorage.getItem('dailyInspirationV3');
                 const today = new Date().toDateString();
                 if (cached) {
                     try {
@@ -738,7 +737,7 @@ const App: React.FC = () => {
                 'quranBookmarks',
                 'peygamberlerLastProphet',
                 'peygamberlerHistory',
-                'dailyInspirationV2',
+                'dailyInspirationV3',
             ];
 
             keysToBackup.forEach(key => {

@@ -157,6 +157,17 @@ const loadEdition = (edition: string, hadithNumber: number) =>
     });
 
 /** Lädt Arabisch, Türkisch und Englisch eines Hadises direkt aus der Datenbank. */
+/**
+ * Manche türkischen Übersetzungen hängen Şerh (z. B. Fethu'l-Bârî) oder Tahric-Hinweise
+ * direkt an den Hadistext. Wir trennen das ab, damit der Hadis selbst klar lesbar bleibt.
+ */
+const COMMENTARY_MARKERS = /(Fethu'?l[- ]?B[aâ]r[iî] A[cç][iı]klamas[iı]|Diğer tahric|A[cç][iı]klama:|İzah:|İzahı:|Şerh:|NOT:|Not:|Tuhfetu'?l[- ]E[sş]raf)/;
+export const splitCommentary = (text: string): { main: string; commentary?: string } => {
+    const m = text.match(COMMENTARY_MARKERS);
+    if (!m || m.index === undefined || m.index < 40) return { main: text };
+    return { main: text.slice(0, m.index).trim(), commentary: text.slice(m.index).trim() };
+};
+
 export const fetchVerifiedHadith = async (candidate: Pick<HadithCandidate, 'id' | 'book' | 'hadithNumber' | 'gradeClass'> & Partial<HadithCandidate>, note?: string): Promise<VerifiedHadith | null> => {
     const { book, hadithNumber } = candidate;
     const [ara, tur, eng] = await Promise.all([
@@ -166,7 +177,8 @@ export const fetchVerifiedHadith = async (candidate: Pick<HadithCandidate, 'id' 
     ]);
     const araHadith = ara?.hadiths?.[0];
     if (!araHadith || !araHadith.text?.trim()) return null;
-    const turText = tur?.hadiths?.[0]?.text?.trim() || '';
+    const turSplit = splitCommentary(tur?.hadiths?.[0]?.text?.trim() || '');
+    const turText = turSplit.main;
     const engText = eng?.hadiths?.[0]?.text?.trim() || '';
     const grades = araHadith.grades?.length ? araHadith.grades : (eng?.hadiths?.[0]?.grades ?? candidate.grades ?? []);
     const arabicNumber = String(araHadith.arabicnumber ?? candidate.arabicNumber ?? hadithNumber);
@@ -181,6 +193,7 @@ export const fetchVerifiedHadith = async (candidate: Pick<HadithCandidate, 'id' 
         displayNumber: displayHadithNumber(book, arabicNumber),
         arabicText: araHadith.text.trim(),
         turkishText: turText || undefined,
+        turkishCommentary: turSplit.commentary,
         englishText: engText || undefined,
         grades,
         gradeClass: candidate.gradeClass,
@@ -195,13 +208,149 @@ export const fetchVerifiedHadith = async (candidate: Pick<HadithCandidate, 'id' 
 // ---------------------------------------------------------------------------
 const AYAH_REF = /^(\d{1,3})\s*[:.,/ ]\s*(\d{1,3})$/;
 
+const foldName = (s: string) => s.toLocaleLowerCase('tr').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/ı/g, 'i').replace(/^(al|el|an|en|at|et|as|es)[- ]/, '').replace(/[^a-z]/g, '');
+
+/** Surennummer aus einem Namen ("Nisa", "Al-Baqarah", "Bakara"). */
+const surahNumberFromName = (name: string): number | null => {
+    const f = foldName(name);
+    if (!f) return null;
+    const idx = SURAH_NAMES_TR.findIndex(n => foldName(n) === f);
+    return idx >= 0 ? idx + 1 : null;
+};
+
 export const parseAyahRef = (ref: string): { surah: number; ayah: number } | null => {
-    const m = ref.trim().match(AYAH_REF);
-    if (!m) return null;
+    const trimmed = ref.trim();
+    let m = trimmed.match(AYAH_REF);
+    if (!m) {
+        // Die KI schreibt manchmal "Nisa:101" statt "4:101".
+        const named = trimmed.match(/^(.+?)\s*[:/ ]\s*(\d{1,3})$/);
+        const num = named ? surahNumberFromName(named[1]) : null;
+        if (!named || !num) return null;
+        m = [trimmed, String(num), named[2]] as unknown as RegExpMatchArray;
+    }
     const surah = Number(m[1]); const ayah = Number(m[2]);
     if (surah < 1 || surah > 114 || ayah < 1 || ayah > 286) return null;
     return { surah, ayah };
 };
+
+/** Türkische Surennamen (Diyanet-Schreibweise), Index = Surennummer - 1. */
+export const SURAH_NAMES_TR: string[] = [
+    'Fâtiha',
+    'Bakara',
+    'Âl-i İmrân',
+    'Nisâ',
+    'Mâide',
+    "En'âm",
+    "A'râf",
+    'Enfâl',
+    'Tevbe',
+    'Yûnus',
+    'Hûd',
+    'Yûsuf',
+    "Ra'd",
+    'İbrâhîm',
+    'Hicr',
+    'Nahl',
+    'İsrâ',
+    'Kehf',
+    'Meryem',
+    'Tâhâ',
+    'Enbiyâ',
+    'Hac',
+    "Mü'minûn",
+    'Nûr',
+    'Furkân',
+    'Şuarâ',
+    'Neml',
+    'Kasas',
+    'Ankebût',
+    'Rûm',
+    'Lokmân',
+    'Secde',
+    'Ahzâb',
+    "Sebe'",
+    'Fâtır',
+    'Yâsîn',
+    'Sâffât',
+    'Sâd',
+    'Zümer',
+    "Mü'min",
+    'Fussilet',
+    'Şûrâ',
+    'Zuhruf',
+    'Duhân',
+    'Câsiye',
+    'Ahkâf',
+    'Muhammed',
+    'Fetih',
+    'Hucurât',
+    'Kâf',
+    'Zâriyât',
+    'Tûr',
+    'Necm',
+    'Kamer',
+    'Rahmân',
+    'Vâkıa',
+    'Hadîd',
+    'Mücâdele',
+    'Haşr',
+    'Mümtehine',
+    'Saff',
+    'Cuma',
+    'Münâfikûn',
+    'Teğâbün',
+    'Talâk',
+    'Tahrîm',
+    'Mülk',
+    'Kalem',
+    'Hâkka',
+    'Meâric',
+    'Nûh',
+    'Cin',
+    'Müzzemmil',
+    'Müddessir',
+    'Kıyâme',
+    'İnsân',
+    'Mürselât',
+    "Nebe'",
+    'Nâziât',
+    'Abese',
+    'Tekvîr',
+    'İnfitâr',
+    'Mutaffifîn',
+    'İnşikâk',
+    'Bürûc',
+    'Târık',
+    "A'lâ",
+    'Gâşiye',
+    'Fecr',
+    'Beled',
+    'Şems',
+    'Leyl',
+    'Duhâ',
+    'İnşirâh',
+    'Tîn',
+    'Alak',
+    'Kadir',
+    'Beyyine',
+    'Zilzâl',
+    'Âdiyât',
+    'Kâria',
+    'Tekâsür',
+    'Asr',
+    'Hümeze',
+    'Fîl',
+    'Kureyş',
+    'Mâûn',
+    'Kevser',
+    'Kâfirûn',
+    'Nasr',
+    'Tebbet',
+    'İhlâs',
+    'Felak',
+    'Nâs',
+];
 
 /** Holt Arabisch (Uthmani) und Diyanet-Meal eines Ayets. null = existiert nicht. */
 export const fetchVerifiedAyah = (ref: string, note?: string): Promise<VerifiedAyah | null> => {
@@ -219,7 +368,7 @@ export const fetchVerifiedAyah = (ref: string, note?: string): Promise<VerifiedA
             ref: key,
             surah: parsed.surah,
             ayah: parsed.ayah,
-            surahName: ar.surah?.englishName ?? '',
+            surahName: SURAH_NAMES_TR[(ar.surah?.number ?? 0) - 1] ?? ar.surah?.englishName ?? '',
             surahArabicName: ar.surah?.name ?? '',
             arabicText: ar.text,
             turkishText: tr?.text ?? '',
