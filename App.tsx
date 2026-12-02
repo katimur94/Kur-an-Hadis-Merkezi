@@ -1,17 +1,17 @@
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import * as pako from 'pako';
 import axios from 'axios';
-import QuranReader from './components/QuranReader';
-import HadithSearch from './components/HadithSearch';
-import QuranRecitationChecker from './components/QuranRecitationChecker';
-import FiqhChat from './components/FiqhChat';
-import RisaleSearch from './components/RisaleSearch';
-import NamazVakitleri from './components/NamazVakitleri';
-import DuaSearch from './components/DuaSearch';
-import PeygamberlerTarihi from './components/PeygamberlerTarihi';
-import Zikirmatik from './components/Zikirmatik';
-import IlmiArastirma from './components/IlmiArastirma';
+const QuranReader = lazy(() => import('./components/QuranReader'));
+const HadithSearch = lazy(() => import('./components/HadithSearch'));
+const QuranRecitationChecker = lazy(() => import('./components/QuranRecitationChecker'));
+const FiqhChat = lazy(() => import('./components/FiqhChat'));
+const RisaleSearch = lazy(() => import('./components/RisaleSearch'));
+const NamazVakitleri = lazy(() => import('./components/NamazVakitleri'));
+const DuaSearch = lazy(() => import('./components/DuaSearch'));
+const PeygamberlerTarihi = lazy(() => import('./components/PeygamberlerTarihi'));
+const Zikirmatik = lazy(() => import('./components/Zikirmatik'));
+const IlmiArastirma = lazy(() => import('./components/IlmiArastirma'));
 import { LugatContextProvider } from './components/Lugat';
 import { getAyahDetails } from './services/api';
 import { Type } from './services/schemaType';
@@ -22,11 +22,32 @@ import Spinner from './components/Spinner';
 import MoodAyahModal from './components/MoodAyahModal';
 import { GlobalNotesModal } from './components/GlobalNotesModal';
 import { QRCodeCanvas } from 'qrcode.react';
-import { Html5QrcodeScanner } from 'html5-qrcode';
 import type { HadithResult, SourceInfo } from './types';
 
 
 type View = 'home' | 'quran' | 'hadith' | 'recitation' | 'fiqh' | 'risale' | 'namaz' | 'dua' | 'peygamberler' | 'zikirmatik' | 'ilmiArastirma';
+
+// Jeder Bereich bekommt eine eigene Adresse (#/hadis usw.). So funktionieren
+// Zurück-Geste, Zurück-Taste, Lesezeichen und Neuladen wie bei einer echten App.
+const VIEW_SLUGS: Record<View, string> = {
+    home: '', quran: 'kuran', hadith: 'hadis', recitation: 'kiraat', fiqh: 'fikih', risale: 'risale',
+    namaz: 'namaz', dua: 'dua', peygamberler: 'peygamberler', zikirmatik: 'zikirmatik', ilmiArastirma: 'arastirma',
+};
+const VIEW_TITLES: Record<View, string> = {
+    home: 'Dijital Medrese', quran: "Kur'an Oku", hadith: 'Hadis Ara', recitation: 'Kıraat Asistanı', fiqh: 'Fıkıh Sor',
+    risale: 'Risale-i Nur', namaz: 'Namaz Vakitleri', dua: 'Dua & Zikir', peygamberler: 'Peygamberler',
+    zikirmatik: 'Zikirmatik', ilmiArastirma: 'Kapsamlı Arama',
+};
+const viewFromHash = (hash: string): View => {
+    if (hash.startsWith('#/?')) return 'home'; // Import-Links
+    const slug = hash.replace(/^#\/?/, '').split(/[?/]/)[0];
+    const match = (Object.keys(VIEW_SLUGS) as View[]).find(v => VIEW_SLUGS[v] === slug);
+    return match ?? 'home';
+};
+const historyDepth = (): number => {
+    const d = (window.history.state as { dmDepth?: number } | null)?.dmDepth;
+    return typeof d === 'number' && d > 0 ? d : 0;
+};
 
 // --- Dashboard Types ---
 interface PrayerData {
@@ -150,7 +171,7 @@ const ArrowUpTrayIcon: React.FC<{ className?: string }> = ({ className }) => (<s
 
 
 const App: React.FC = () => {
-    const [currentView, setCurrentView] = useState<View>('home');
+    const [currentView, setCurrentView] = useState<View>(() => (typeof window === 'undefined' ? 'home' : viewFromHash(window.location.hash)));
     const [isInfoModalOpen, setInfoModalOpen] = useState(false);
     const [isBackupModalOpen, setBackupModalOpen] = useState(false);
     const [backupTab, setBackupTab] = useState<'create' | 'restore'>('create');
@@ -160,6 +181,26 @@ const App: React.FC = () => {
     const [isScanningQR, setIsScanningQR] = useState(false);
     const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
     const [isFullScreen, setIsFullScreen] = useState(!!document.fullscreenElement);
+    // iPhone/iPad Safari kennt keinen Vollbildmodus; als installierte App ist er ohnehin unnötig.
+    const canFullScreen = typeof document !== 'undefined' && !!document.documentElement.requestFullscreen
+        && !window.matchMedia('(display-mode: standalone)').matches;
+    const [installPrompt, setInstallPrompt] = useState<any>(null);
+    useEffect(() => {
+        const onPrompt = (e: Event) => { e.preventDefault(); setInstallPrompt(e); };
+        const onInstalled = () => setInstallPrompt(null);
+        window.addEventListener('beforeinstallprompt', onPrompt);
+        window.addEventListener('appinstalled', onInstalled);
+        return () => {
+            window.removeEventListener('beforeinstallprompt', onPrompt);
+            window.removeEventListener('appinstalled', onInstalled);
+        };
+    }, []);
+    const handleInstall = async () => {
+        if (!installPrompt) return;
+        installPrompt.prompt();
+        try { await installPrompt.userChoice; } catch { /* ignore */ }
+        setInstallPrompt(null);
+    };
     const [theme, setTheme] = useState(() => {
         if (localStorage.getItem('theme') === 'dark') return 'dark';
         if (localStorage.getItem('theme') === 'light') return 'light';
@@ -204,33 +245,60 @@ const App: React.FC = () => {
     };
 
     useEffect(() => {
-        if (isScanningQR) {
-            const scanner = new Html5QrcodeScanner(
-                "qr-reader",
-                { fps: 10, qrbox: { width: 250, height: 250 } },
-                /* verbose= */ false
-            );
-            scanner.render(
+        if (!isScanningQR) return;
+        // Der QR-Leser ist groß (~350 KB) und wird nur hier gebraucht: erst bei Bedarf laden.
+        let cancelled = false;
+        let scanner: { clear: () => Promise<void> } | null = null;
+        import('html5-qrcode').then(({ Html5QrcodeScanner }) => {
+            if (cancelled) return;
+            const s = new Html5QrcodeScanner("qr-reader", { fps: 10, qrbox: { width: 250, height: 250 } }, false);
+            scanner = s;
+            s.render(
                 (decodedText) => {
                     setRestoreCode(decodedText);
                     setIsScanningQR(false);
-                    scanner.clear().catch(console.error);
+                    s.clear().catch(console.error);
                     showNotification("QR Kod başarıyla okundu! Geri Yükle butonuna basabilirsiniz.", "success");
                 },
-                (error) => {
-                    // ignore frequent internal errors during scanning
-                }
+                () => { /* häufige interne Fehler beim Scannen ignorieren */ }
             );
-
-            return () => {
-                scanner.clear().catch(console.error);
-            };
-        }
+        }).catch(() => {
+            setIsScanningQR(false);
+            showNotification("QR okuyucu yüklenemedi. İnternet bağlantınızı kontrol edin.", "error");
+        });
+        return () => {
+            cancelled = true;
+            scanner?.clear().catch(console.error);
+        };
     }, [isScanningQR]);
 
     const navigateTo = (view: View) => {
+        if (view === currentView) return;
+        if (view === 'home') { goHome(); return; }
+        // Eintrag im Browser-Verlauf, damit "Zurück" wieder zur Startseite führt.
+        window.history.pushState({ dmDepth: historyDepth() + 1 }, '', `#/${VIEW_SLUGS[view]}`);
         setCurrentView(view);
     };
+
+    // Zurück-Geste / Zurück-Taste: Ansicht aus der Adresse übernehmen.
+    useEffect(() => {
+        const onPop = () => {
+            const view = viewFromHash(window.location.hash);
+            setCurrentView(view);
+            if (view === 'home') {
+                setIsNavigating(false);
+                setInitialQuranPage(null);
+                setHighlightAyah(null);
+            }
+        };
+        window.addEventListener('popstate', onPop);
+        return () => window.removeEventListener('popstate', onPop);
+    }, []);
+
+    useEffect(() => {
+        document.title = currentView === 'home' ? VIEW_TITLES.home : `${VIEW_TITLES[currentView]} · Dijital Medrese`;
+        window.scrollTo(0, 0);
+    }, [currentView]);
 
     const handleUrlImport = async () => {
         const hash = window.location.hash;
@@ -271,6 +339,8 @@ const App: React.FC = () => {
 
                 if (validModules.includes(module as View)) {
                     sessionStorage.setItem(`importedDataFor_${module}`, importedDataString);
+                    // Import-Link aus der Adresse entfernen, sonst würde "Zurück" ihn erneut importieren.
+                    window.history.replaceState(null, '', window.location.pathname + window.location.search);
                     navigateTo(module as View);
                     showNotification('Paylaşılan içerik başarıyla yüklendi!', 'success');
                 } else {
@@ -671,6 +741,9 @@ const App: React.FC = () => {
             const { page, ayahNumber } = e.detail;
             setInitialQuranPage(page);
             setHighlightAyah(ayahNumber);
+            if (viewFromHash(window.location.hash) !== 'quran') {
+                window.history.pushState({ dmDepth: historyDepth() + 1 }, '', '#/kuran');
+            }
             setCurrentView('quran');
         };
         window.addEventListener('navigateToQuran', handleNavigateToQuran);
@@ -698,7 +771,14 @@ const App: React.FC = () => {
         }
     };
 
-    const goHome = () => {
+    function goHome() {
+        // Wenn wir per App-Navigation hierher kamen: im Verlauf zurückgehen,
+        // damit Zurück-Geste und Anasayfa-Knopf dasselbe Ergebnis haben.
+        const depth = historyDepth();
+        if (depth > 0) { window.history.go(-depth); return; }
+        if (window.location.hash && !window.location.hash.startsWith('#/?')) {
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        }
         setCurrentView('home');
         setIsNavigating(false);
         setInitialQuranPage(null);
@@ -1145,18 +1225,23 @@ const App: React.FC = () => {
 
                     <div className="mt-8 flex w-full flex-col items-center space-y-4 px-4 md:flex-row md:justify-center md:space-x-8 md:space-y-0">
                         <div className="flex space-x-4 md:order-2">
-                            <button onClick={toggleTheme} title="Temayı Değiştir" className="p-3 bg-transparent text-gray-600 dark:text-gray-400 font-semibold rounded-full border-2 border-gray-400 dark:border-gray-500 hover:bg-gray-400 hover:text-white dark:hover:bg-gray-500 dark:hover:text-gray-900 transition-colors duration-300">
+                            <button onClick={toggleTheme} title="Temayı Değiştir" aria-label="Temayı değiştir" className="p-3 bg-transparent text-gray-600 dark:text-gray-400 font-semibold rounded-full border-2 border-gray-400 dark:border-gray-500 hover:bg-gray-400 hover:text-white dark:hover:bg-gray-500 dark:hover:text-gray-900 transition-colors duration-300">
                                 {theme === 'light' ? <MoonIcon className="w-6 h-6" /> : <SunIcon className="w-6 h-6" />}
                             </button>
-                            <button onClick={() => setReciteModalOpen(true)} title="Ayet Bul" className="p-3 bg-transparent text-gray-600 dark:text-gray-400 font-semibold rounded-full border-2 border-gray-400 dark:border-gray-500 hover:bg-gray-400 hover:text-white dark:hover:bg-gray-500 dark:hover:text-gray-900 transition-colors duration-300">
+                            <button onClick={() => setReciteModalOpen(true)} title="Sesle ayet bul" aria-label="Sesle ayet bul" className="p-3 bg-transparent text-gray-600 dark:text-gray-400 font-semibold rounded-full border-2 border-gray-400 dark:border-gray-500 hover:bg-gray-400 hover:text-white dark:hover:bg-gray-500 dark:hover:text-gray-900 transition-colors duration-300">
                                 <MicIcon className="w-6 h-6" />
                             </button>
-                            <button onClick={toggleFullScreen} title={isFullScreen ? "Tam Ekrandan Çık" : "Tam Ekran"} className="p-3 bg-transparent text-gray-600 dark:text-gray-400 font-semibold rounded-full border-2 border-gray-400 dark:border-gray-500 hover:bg-gray-400 hover:text-white dark:hover:bg-gray-500 dark:hover:text-gray-900 transition-colors duration-300">
+                            {canFullScreen && <button onClick={toggleFullScreen} title={isFullScreen ? "Tam Ekrandan Çık" : "Tam Ekran"} aria-label={isFullScreen ? "Tam ekrandan çık" : "Tam ekran"} className="p-3 bg-transparent text-gray-600 dark:text-gray-400 font-semibold rounded-full border-2 border-gray-400 dark:border-gray-500 hover:bg-gray-400 hover:text-white dark:hover:bg-gray-500 dark:hover:text-gray-900 transition-colors duration-300">
                                 {isFullScreen ? <FullscreenExitIcon className="w-6 h-6" /> : <FullscreenEnterIcon className="w-6 h-6" />}
-                            </button>
+                            </button>}
                         </div>
 
                         <div className="flex w-full max-w-sm flex-col items-stretch space-y-4 md:order-1 md:w-auto md:flex-row md:space-y-0 md:space-x-4">
+                            {installPrompt && (
+                                <button onClick={handleInstall} className="px-6 py-3 bg-teal-600 text-white font-semibold rounded-lg hover:bg-teal-700 transition-colors duration-300">
+                                    📲 Uygulamayı Yükle
+                                </button>
+                            )}
                             <button onClick={() => setInfoModalOpen(true)} className="px-6 py-3 bg-transparent text-teal-600 dark:text-teal-400 font-semibold rounded-lg border-2 border-teal-600 dark:border-teal-400 hover:bg-teal-600 hover:text-white dark:hover:bg-teal-400 dark:hover:text-gray-900 transition-colors duration-300">
                                 Uygulamayı Tanı
                             </button>
@@ -1167,7 +1252,7 @@ const App: React.FC = () => {
                     </div>
 
                     <footer className="mt-12 text-center text-gray-500 dark:text-gray-400 text-sm">
-                        <p>&copy; 2025 - Timur Kalaycı. Hayır dualarınızı beklerim. Rabbim bu Site vesilesiyle ilminizi artırsın.</p>
+                        <p>&copy; {new Date().getFullYear()} - Timur Kalaycı. Hayır dualarınızı beklerim. Rabbim bu Site vesilesiyle ilminizi artırsın.</p>
                     </footer>
                 </div>
 
@@ -1527,7 +1612,9 @@ const App: React.FC = () => {
 
     return (
         <LugatContextProvider>
-            {content}
+            <Suspense fallback={<div className="min-h-[100dvh] flex items-center justify-center bg-gray-100 dark:bg-gray-900" role="status" aria-label="Yükleniyor"><Spinner /></div>}>
+                {content}
+            </Suspense>
         </LugatContextProvider>
     );
 };
