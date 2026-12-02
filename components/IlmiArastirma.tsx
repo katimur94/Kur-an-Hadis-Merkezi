@@ -3,23 +3,30 @@ import { Type } from '../services/schemaType';
 import { verifyAyahItems, findHadithItems, tidyGeneratedObject } from '../services/verifyReport';
 import { parseJsonLoose } from '../services/verifiedSearch';
 import { getGeminiClient, getGeminiModel } from '../services/geminiClient';
-import jsPDF from "jspdf";
 import * as htmlToImage from 'html-to-image';
 import * as pako from 'pako';
 import Spinner from './Spinner';
 import { HighlightableText } from './Lugat';
 import { VerifiedBadge, LegacyWarning } from './EvidenceCards';
 import type { ArastirmaRaporu, IlmiArastirmaHistoryItem as HistoryItem } from '../types';
-import { amiriFont } from './AmiriFont.js';
 
 
 // --- ICONS ---
 const HomeIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="m2.25 12 8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h7.5" /></svg>);
 const SendIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className={className || "w-5 h-5"}><path d="M3.105 2.289a.75.75 0 0 0-.826.95l1.414 4.949a.75.75 0 0 0 .596.596l4.95 1.414a.75.75 0 0 0 .949-.826L10.11 3.105a.75.75 0 0 0-.826-.95L3.105 2.289Z" /><path d="M3.105 2.289a.75.75 0 0 0-.826.95l1.414 4.949a.75.75 0 0 0 .596.596l4.95 1.414a.75.75 0 0 0 .949-.826L10.11 3.105a.75.75 0 0 0-.826-.95L3.105 2.289Z" clipRule="evenodd" /></svg>);
-const CopyIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 0 1-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 0 0 1 1.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 0 0 0-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 0 1-1.125-1.125v-9.25m9.375 0-9.375 0" /></svg>);
+const CopyIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 0 1-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 0 1 1.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 9.06 0 0 0-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 0 1-1.125-1.125v-9.25m9.375 0-9.375 0" /></svg>);
 const CheckIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" /></svg>);
 const DownloadIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>);
 const FileIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" /></svg>);
+/** Lädt eine Schriftdatei (TTF) und gibt sie als Base64 zurück, wie jsPDF sie braucht. */
+const loadFontBase64 = async (url: string): Promise<string> => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`Font ${url}: HTTP ${res.status}`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(binary);
+};
 const MiniSpinner: React.FC = () => <div className="w-5 h-5 border-2 border-current border-t-transparent rounded-full animate-spin"></div>;
 const HistoryIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" /></svg>);
 const CloseIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" /></svg>);
@@ -385,10 +392,18 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
     };
     
     const generatePdf = async (rapor: ArastirmaRaporu) => {
+        // PDF-Bibliothek und Schrift erst laden, wenn wirklich ein PDF erstellt wird.
+        const [{ jsPDF }, regular, bold] = await Promise.all([
+            import('jspdf'),
+            loadFontBase64('/fonts/Amiri-Regular.ttf'),
+            loadFontBase64('/fonts/Amiri-Bold.ttf'),
+        ]);
         const doc = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
-    
-        doc.addFileToVFS('Amiri-Regular.ttf', amiriFont);
+
+        doc.addFileToVFS('Amiri-Regular.ttf', regular);
         doc.addFont('Amiri-Regular.ttf', 'Amiri', 'normal');
+        doc.addFileToVFS('Amiri-Bold.ttf', bold);
+        doc.addFont('Amiri-Bold.ttf', 'Amiri', 'bold');
     
         const MARGIN = 15;
         const PAGE_WIDTH = doc.internal.pageSize.getWidth();
@@ -404,7 +419,7 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
         };
     
         const renderTitle = (text: string) => {
-            doc.setFont('Amiri', 'normal');
+            doc.setFont('Amiri', 'bold');
             doc.setFontSize(22);
             doc.setTextColor(34, 197, 94);
             const lines = doc.splitTextToSize(text, CONTENT_WIDTH);
@@ -415,7 +430,7 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
     
         const renderSubheader = (text: string) => {
             checkPageBreak(12);
-            doc.setFont('Amiri', 'normal');
+            doc.setFont('Amiri', 'bold');
             doc.setFontSize(16);
             doc.setTextColor(23, 37, 84);
             doc.text(text, MARGIN, y);
@@ -462,6 +477,11 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
             renderBodyText(rapor.girisOzeti);
         }
     
+        if (rapor.adimAdimAnlatim?.length) {
+            renderSubheader("Adım Adım Uygulama");
+            rapor.adimAdimAnlatim.forEach((item, i) => renderBodyText(`${i + 1}. ${item.adim}: ${item.aciklama}`));
+        }
+
         if (rapor.kuranDelilleri?.length) {
             renderSubheader("Kur'an'dan Deliller");
             rapor.kuranDelilleri?.forEach(item => {
@@ -480,12 +500,29 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
             });
         }
 
+        if (rapor.fikihHukumleri?.length) {
+            renderSubheader("Fıkıh Hükümleri (Mezheplere Göre)");
+            rapor.fikihHukumleri.forEach(item => {
+                renderBodyText(`${item.mezhep}: ${item.hukum}`);
+                if (item.kaynak) renderSourceText(item.kaynak);
+            });
+        }
+
         if (rapor.risaleINurPerspektifi) {
             renderSubheader("Risale-i Nur Perspektifi");
             if(rapor.risaleINurPerspektifi.ozet) renderBodyText(rapor.risaleINurPerspektifi.ozet, true);
             rapor.risaleINurPerspektifi.iktibaslar?.forEach(item => {
                 renderBodyText(`"${item.metin}"`);
                 renderSourceText(item.kaynak);
+            });
+        }
+
+        if (rapor.ilgiliDualar?.length) {
+            renderSubheader("İlgili Dualar");
+            rapor.ilgiliDualar.forEach(item => {
+                if (item.arapca) renderArabicText(item.arapca);
+                if (item.okunus) renderBodyText(`Okunuşu: ${item.okunus}`, true);
+                renderBodyText(`Anlamı: ${item.anlam}`);
             });
         }
 
