@@ -29,7 +29,8 @@ const QuranReader: React.FC<QuranReaderProps> = ({ onGoHome, initialPage, highli
     const [localError, setLocalError] = useState<string | null>(null);
 
     // UI Toggle State
-    const [isSidebarOpen, setSidebarOpen] = useState(true);
+    // Auf dem Handy würde die offene Liste den Mushaf verdecken: nur am Computer offen starten.
+    const [isSidebarOpen, setSidebarOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1024);
     const [isSettingsOpen, setSettingsOpen] = useState(false);
     const [isFocusMode, setIsFocusMode] = useState(false);
     const [pageAnimationClass, setPageAnimationClass] = useState<string>('');

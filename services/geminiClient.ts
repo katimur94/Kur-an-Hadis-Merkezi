@@ -23,6 +23,23 @@ export interface GenerateContentProxyResponse {
 
 /** Ruft die Gemini-API über den serverseitigen Netlify-Proxy auf. */
 export const generateViaProxy = async (request: GenerateContentRequest): Promise<GenerateContentProxyResponse> => {
+    try {
+        return await generateOnce(request);
+    } catch (err) {
+        // Überlastung (503) ist bei Gemini oft nur kurz: einmal nach 2 s erneut versuchen.
+        if (err instanceof ProxyHttpError && err.status === 503) {
+            await new Promise(r => setTimeout(r, 2000));
+            return generateOnce(request);
+        }
+        throw err;
+    }
+};
+
+class ProxyHttpError extends Error {
+    constructor(message: string, public status: number) { super(message); }
+}
+
+const generateOnce = async (request: GenerateContentRequest): Promise<GenerateContentProxyResponse> => {
     let res: Response;
     // Timeout, damit die UI bei hängenden Verbindungen nicht endlos im Lade-Zustand bleibt.
     const controller = new AbortController();
@@ -44,7 +61,10 @@ export const generateViaProxy = async (request: GenerateContentRequest): Promise
     }
     const data = await res.json().catch(() => null);
     if (!res.ok) {
-        throw new Error((data && typeof data.error === 'string' && data.error) || `Gemini proxy hatası (HTTP ${res.status})`);
+        const fallback = res.status === 502 || res.status === 504
+            ? 'Yapay zekâ zamanında cevap veremedi.'
+            : `Yapay zekâ hatası (HTTP ${res.status}).`;
+        throw new ProxyHttpError((data && typeof data.error === 'string' && data.error) || fallback, res.status);
     }
     return { text: typeof data?.text === 'string' ? data.text : '' };
 };

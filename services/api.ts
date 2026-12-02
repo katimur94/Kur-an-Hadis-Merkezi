@@ -2,6 +2,7 @@ import axios from 'axios';
 
 // Zentrale Instanz mit Timeout — sonst hängen Requests auf langsamem Mobilfunk unbegrenzt.
 const http = axios.create({ timeout: 15000 });
+import { SURAH_NAMES_TR } from './hadithService';
 import type { SurahSummary, CombinedAyah, Reciter, PlaylistItem } from '../types';
 
 const API_BASE_URL = 'https://api.alquran.cloud/v1';
@@ -13,7 +14,7 @@ export const getSurahList = async (): Promise<SurahSummary[]> => {
         const surahs: SurahSummary[] = response.data.data.map((s: any) => ({
             number: s.number,
             name: s.name,
-            englishName: s.englishName,
+            englishName: SURAH_NAMES_TR[s.number - 1] ?? s.englishName,
             revelationType: s.revelationType,
             numberOfAyahs: s.numberOfAyahs,
         }));
@@ -76,7 +77,7 @@ export const getPageDetail = async (page: number, reciterId: string): Promise<Co
                 surah: {
                     number: ayah.surah.number,
                     name: ayah.surah.name,
-                    englishName: ayah.surah.englishName,
+                    englishName: SURAH_NAMES_TR[ayah.surah.number - 1] ?? ayah.surah.englishName,
                     revelationType: ayah.surah.revelationType,
                 },
             };

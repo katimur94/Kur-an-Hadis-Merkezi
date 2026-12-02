@@ -69,3 +69,39 @@ export const findHadithItems = async (topic: string, keywords: string[] | undefi
         dogrulandi: true,
     }));
 };
+
+/**
+ * Sprachmodelle geraten bei langen Texten manchmal in eine Schleife und wiederholen
+ * denselben Gedanken dutzendfach. Entfernt doppelte Sätze und kürzt überlange Texte
+ * an einer Satzgrenze. Wirkt rekursiv auf alle Texte eines Objekts.
+ */
+export const tidyGeneratedText = (text: string, maxChars = 1600): string => {
+    const sentences = text.match(/[^.!?…]+[.!?…]+["”’)]*\s*|[^.!?…]+$/g) ?? [text];
+    const seen = new Set<string>();
+    const starts = new Map<string, number>();
+    let out = '';
+    for (const s of sentences) {
+        const key = s.toLocaleLowerCase('tr').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').slice(0, 8).join(' ');
+        if (key && seen.has(key)) continue;
+        seen.add(key);
+        // Schleifen wie "Sabır, … Sabır, … Sabır, …": dasselbe Anfangswort zu oft hintereinander.
+        const first = key.split(' ')[0] ?? '';
+        if (first.length >= 4) {
+            const n = (starts.get(first) ?? 0) + 1;
+            starts.set(first, n);
+            if (n > 4) continue;
+        }
+        if (out.length + s.length > maxChars && out.length > 0) break;
+        out += s;
+    }
+    return out.trim();
+};
+
+export const tidyGeneratedObject = <T>(value: T, maxChars = 1600): T => {
+    if (typeof value === 'string') return tidyGeneratedText(value, maxChars) as unknown as T;
+    if (Array.isArray(value)) return value.map(v => tidyGeneratedObject(v, maxChars)) as unknown as T;
+    if (value && typeof value === 'object') {
+        return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, tidyGeneratedObject(v, maxChars)])) as T;
+    }
+    return value;
+};

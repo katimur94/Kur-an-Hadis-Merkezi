@@ -170,6 +170,7 @@ const FIQH_SYSTEM = `Sen dört Sünni mezhebi (Hanefi, Şafii, Maliki, Hanbeli) 
 - Özette bir delile dayandığında köşeli parantezle etiketini yaz, örn: "Yolcu oruç tutmayabilir [A1] [H2]."
 - Verilen deliller soruyu cevaplamaya yetmiyorsa bunu açıkça söyle ve "evidenceNote" alanında belirt.
 - Mezhep görüşlerinde emin olmadığın yerde "Bu konuda net bilgi verilemiyor" yaz; tahmin etme.
+- Kullanıcı pratik bir cevap bekler: delillerde geçmeyen uygulama ayrıntılarını (ör. mesafe, süre, miktar, nisap) her mezhebin görüşü içinde, o mezhebin bilinen ve yaygın görüşüne göre kısaca belirt. Bunlar için ayet/hadis etiketi kullanma.
 - Cilt veya sayfa numarası YAZMA. "sourceBook" alanına sadece mezhebin temel eserinin adını yaz (örn: "el-Hidâye", "el-Mecmû'", "el-Mudevvene", "el-Muğnî"), emin değilsen boş bırak.
 - Cevap Türkçe, sade ve anlaşılır olsun.
 ÖZEL KURAL: Soru bir şartlar/farzlar listesi istiyorsa (örn: namazın şartları), özeti kısa bir giriş + numaralı liste olarak yaz; her maddenin başlığını **kalın** yap ve altında açıkla.`;

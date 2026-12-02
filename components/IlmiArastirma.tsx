@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Type } from '../services/schemaType';
-import { verifyAyahItems, findHadithItems } from '../services/verifyReport';
+import { verifyAyahItems, findHadithItems, tidyGeneratedObject } from '../services/verifyReport';
 import { parseJsonLoose } from '../services/verifiedSearch';
 import { getGeminiClient, getGeminiModel } from '../services/geminiClient';
 import jsPDF from "jspdf";
@@ -317,6 +317,7 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
     *   Fıkıh hükümlerinde kaynak olarak sadece eserin adını yaz; cilt veya sayfa numarası yazma.
 3.  **Kapsamlılık:**
     *   Her bir bölümü (Kur'an, Hadis, Fıkıh, Risale) konuyla ilgili en alakalı ve güçlü delillerle doldur. Yüzeysel kalma.
+    *   Her metin alanı en fazla 150 kelime olsun. Aynı cümleyi veya düşünceyi tekrar etme; söyleyeceğin bitince alanı kapat.
     *   Fıkıh bölümünde Dört Mezhebin görüşlerini delilleriyle birlikte sunmaya çalış.
 4.  **Yapı:**
     *   Cevabını, sağlanan JSON şemasına harfiyen uyarak oluştur. Eğer bir bölüm için bilgi bulamazsan, o bölümü boş bırak (boş dizi \`[]\` veya obje \`{}\`) ama anahtarı asla silme.`;
@@ -331,10 +332,13 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
                 config: {
                     systemInstruction,
                     responseMimeType: "application/json",
-                    responseSchema: arastirmaRaporuSchema
+                    responseSchema: arastirmaRaporuSchema,
+                    maxOutputTokens: 8192,
+                    temperature: 0.4,
                 }
             });
-            const raw: ArastirmaRaporu = parseJsonLoose<ArastirmaRaporu>(response.text);
+            // Wiederholungsschleifen der KI abschneiden (z. B. 40 Mal "Sabır, …").
+            const raw: ArastirmaRaporu = tidyGeneratedObject(parseJsonLoose<ArastirmaRaporu>(response.text));
             // Belege prüfen: Ayet-Texte aus der Kur'an-Datenbank, Hadise aus der Hadis-Datenbank.
             const [kuranDelilleri, hadisDelilleri] = await Promise.all([
                 verifyAyahItems(raw.kuranDelilleri, 6).catch(() => []),

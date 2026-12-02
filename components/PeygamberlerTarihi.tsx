@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Type } from '../services/schemaType';
-import { verifyAyahItems, findHadithItems } from '../services/verifyReport';
+import { verifyAyahItems, findHadithItems, tidyGeneratedObject } from '../services/verifyReport';
 import { parseJsonLoose } from '../services/verifiedSearch';
 import { getGeminiClient, getGeminiModel } from '../services/geminiClient';
 import * as htmlToImage from 'html-to-image';
@@ -204,7 +204,7 @@ const PeygamberlerTarihi: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) =>
             if (!ai.current) {
                 throw new Error("Google Gemini API anahtarı yapılandırılmamış (VITE_API_KEY).");
             }
-            const config: { responseMimeType?: string, responseSchema?: object } = {};
+            const config: { responseMimeType?: string, responseSchema?: object, maxOutputTokens?: number } = { maxOutputTokens: 8192 };
             if (schema) {
                 config.responseMimeType = "application/json";
                 config.responseSchema = schema;
@@ -217,7 +217,8 @@ const PeygamberlerTarihi: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) =>
             return response.text;
         } catch (error) {
             console.error("Gemini API Error:", error);
-            throw new Error("Yapay zeka ile iletişim kurulamadı. Lütfen tekrar deneyin.");
+            const detail = error instanceof Error && error.message ? ` (${error.message})` : '';
+            throw new Error(`Yapay zeka ile iletişim kurulamadı${detail}. Lütfen tekrar deneyin.`);
         }
     }, []);
 
@@ -289,7 +290,7 @@ const PeygamberlerTarihi: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) =>
 
         try {
             const result = await callGemini(prompt, schema);
-            const parsed = parseJsonLoose<GeneratedContent>(result);
+            const parsed = tidyGeneratedObject(parseJsonLoose<GeneratedContent>(result));
             // Ayet-Texte aus der Kur'an-Datenbank, Hadise aus der Hadis-Datenbank.
             const [kuranKaynaklari, hadisKaynaklari] = await Promise.all([
                 verifyAyahItems(parsed.kuranKaynaklari as KuranKaynak[] | undefined, 4).catch(() => [] as KuranKaynak[]),
