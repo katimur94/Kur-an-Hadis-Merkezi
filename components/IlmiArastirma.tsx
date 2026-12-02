@@ -453,7 +453,10 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
             y += lines.length * 5 + 4;
         };
     
-        const renderArabicText = (text: string) => {
+        const renderArabicText = (rawText: string) => {
+            // jsPDF verbindet arabische Buchstaben falsch, sobald Harekeler (Vokalzeichen) dazwischen
+            // stehen. Ohne sie ist die Schrift sauber; mit vollen Harekeler gibt es den PNG-Export.
+            const text = rawText.replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g, '').replace(/\u0671/g, 'ا').replace(/\s{2,}/g, ' ').trim();
             doc.setFont('Amiri', 'normal');
             doc.setFontSize(14);
             doc.setTextColor(0, 0, 0);
