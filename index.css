@@ -178,13 +178,13 @@
 /* ---------------------------------------------------------------------------
    Untere Navigationsleiste (nur Handy). Ansichten nutzen .h-app statt h-dvh,
    damit sie genau über der Leiste enden. Beim Tippen (Tastatur offen) wird
-   die Leiste ausgeblendet, damit mehr Platz bleibt.
+   die Leiste ausgeblendet (Klasse .typing, gesetzt in BottomNav.tsx).
    --------------------------------------------------------------------------- */
 :root { --nav-h: 0px; }
 @media (max-width: 767px) {
     :root { --nav-h: calc(3.75rem + env(safe-area-inset-bottom)); }
-    :root:has(input:focus, textarea:focus) { --nav-h: 0px; }
-    :root:has(input:focus, textarea:focus) .bottom-nav { display: none; }
+    :root.typing { --nav-h: 0px; }
+    :root.typing .bottom-nav { display: none; }
 }
 .bottom-nav { padding-bottom: env(safe-area-inset-bottom); }
 .h-app { height: calc(100dvh - var(--nav-h)); }

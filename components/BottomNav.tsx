@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 
 export type BottomNavView = 'home' | 'quran' | 'hadith' | 'fiqh' | 'namaz';
 
@@ -17,7 +17,32 @@ const ITEMS: { view: BottomNavView; label: string; d: string }[] = [
 ];
 
 /** Untere Leiste wie in einer App (nur am Handy). Die Höhe steht in --nav-h (index.css). */
-const BottomNav: React.FC<{ current: string; onSelect: (view: BottomNavView) => void }> = ({ current, onSelect }) => (
+const isTextField = (el: EventTarget | null) =>
+    el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !['button', 'checkbox', 'radio', 'range', 'submit', 'file'].includes(el.type));
+
+/**
+ * Beim Tippen Leiste ausblenden. Wieder einblenden erst mit kurzer Verzögerung: sonst
+ * verschiebt sich beim Tippen auf "Senden" das Layout, bevor der Klick ankommt.
+ */
+const useHideWhileTyping = () => {
+    useEffect(() => {
+        const root = document.documentElement;
+        let timer: number | undefined;
+        const onIn = (e: FocusEvent) => { if (isTextField(e.target)) { window.clearTimeout(timer); root.classList.add('typing'); } };
+        const onOut = (e: FocusEvent) => {
+            if (!isTextField(e.target)) return;
+            window.clearTimeout(timer);
+            timer = window.setTimeout(() => { if (!isTextField(document.activeElement)) root.classList.remove('typing'); }, 400);
+        };
+        document.addEventListener('focusin', onIn);
+        document.addEventListener('focusout', onOut);
+        return () => { document.removeEventListener('focusin', onIn); document.removeEventListener('focusout', onOut); window.clearTimeout(timer); root.classList.remove('typing'); };
+    }, []);
+};
+
+const BottomNav: React.FC<{ current: string; onSelect: (view: BottomNavView) => void }> = ({ current, onSelect }) => {
+    useHideWhileTyping();
+    return (
     <nav className="bottom-nav md:hidden fixed inset-x-0 bottom-0 z-40 border-t border-gray-200 dark:border-gray-700 bg-white/95 dark:bg-gray-900/95 backdrop-blur" aria-label="Ana menü">
         <ul className="flex justify-around">
             {ITEMS.map(item => {
@@ -37,6 +62,7 @@ const BottomNav: React.FC<{ current: string; onSelect: (view: BottomNavView) => 
             })}
         </ul>
     </nav>
-);
+    );
+};
 
 export default BottomNav;
