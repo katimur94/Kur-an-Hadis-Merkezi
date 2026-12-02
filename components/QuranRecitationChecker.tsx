@@ -508,7 +508,7 @@ ASR hatalarını (benzer sesli kelimeler, birleşik yazımlar) hata olarak sayma
     });
 
     return (
-        <div className="flex h-dvh bg-gray-100 dark:bg-gray-900 text-gray-900 dark:text-gray-100">
+        <div className="flex h-app bg-gray-100 dark:bg-gray-900 text-gray-900 dark:text-gray-100">
             {isSidebarOpen && (
                 <div className="fixed inset-0 bg-black/40 z-10 lg:hidden" onClick={() => setSidebarOpen(false)} aria-hidden="true"></div>
             )}
@@ -584,7 +584,7 @@ ASR hatalarını (benzer sesli kelimeler, birleşik yazımlar) hata olarak sayma
 
                 <footer className="flex-shrink-0 bg-white dark:bg-gray-800 shadow-inner p-2 pb-[env(safe-area-inset-bottom)] flex justify-between items-center">
                     <button onClick={() => jumpToPage(currentPage - 1)} disabled={currentPage === 1 || recitationStatus === 'recording'} className="px-4 py-2 rounded-md disabled:opacity-50 flex items-center space-x-2 hover:bg-gray-100 dark:hover:bg-gray-700"><ChevronLeftIcon className="w-5 h-5" /> <span>Önceki</span></button>
-                    <div className="fixed bottom-10 left-1/2 -translate-x-1/2 z-20">
+                    <div className="fixed bottom-10 left-1/2 above-nav -translate-x-1/2 z-20">
                         <button onClick={handleReciteClick} disabled={isLoadingPage || recitationStatus === 'analyzing'} className={`flex items-center justify-center w-20 h-20 rounded-full text-white transition-all duration-300 ease-in-out focus:outline-none focus:ring-4 focus:ring-opacity-50 disabled:bg-gray-500 disabled:cursor-not-allowed ${recitationStatus === 'recording' ? 'bg-red-600 hover:bg-red-700 focus:ring-red-400 shadow-lg animate-pulse' : 'bg-teal-600 hover:bg-teal-700 focus:ring-teal-400 shadow-lg'}`} aria-label={recitationStatus === 'recording' ? 'Stop Reciting' : 'Start Reciting'}>
                             {recitationStatus === 'recording' ? <StopCircleIcon className="w-8 h-8" /> : <MicIcon className="w-8 h-8" />}
                         </button>

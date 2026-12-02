@@ -157,7 +157,7 @@ const QuranReader: React.FC<QuranReaderProps> = ({ onGoHome, initialPage, highli
     };
 
     return (
-        <div className="flex h-dvh bg-gray-50 dark:bg-[#0f172a] text-gray-900 dark:text-gray-100 font-sans transition-colors duration-300">
+        <div className="flex h-app bg-gray-50 dark:bg-[#0f172a] text-gray-900 dark:text-gray-100 font-sans transition-colors duration-300">
             {/* onError: bei 404/Netzwerkfehler eines Tracks zum nächsten springen statt stumm stehenzubleiben */}
             <audio ref={audio.audioRef} onEnded={audio.handleAudioEnded} onError={audio.handleAudioEnded} />
 

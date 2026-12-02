@@ -472,9 +472,9 @@ const HadithSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
     };
 
     return (
-        <div className="flex h-dvh bg-gray-50 dark:bg-gray-900 relative overflow-hidden">
+        <div className="flex h-app bg-gray-50 dark:bg-gray-900 relative overflow-hidden">
             {notification && (
-                <div className={`fixed bottom-5 right-5 p-4 rounded-lg shadow-lg text-white z-50 animate-fade-in ${notification.type === 'success' ? 'bg-teal-500' : 'bg-red-500'}`}>
+                <div className={`fixed bottom-5 right-5 above-nav p-4 rounded-lg shadow-lg text-white z-50 animate-fade-in ${notification.type === 'success' ? 'bg-teal-500' : 'bg-red-500'}`}>
                     {notification.message}
                 </div>
             )}
@@ -536,7 +536,7 @@ const HadithSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
             </aside>
 
             {/* Main Content */}
-            <div className="flex flex-col flex-1 h-dvh">
+            <div className="flex flex-col flex-1 h-app">
                 <header className="flex-shrink-0 bg-white dark:bg-gray-800 shadow-md p-4 flex justify-between items-center z-20">
                     <div className="flex items-center space-x-2">
                         <button onClick={() => setIsHistoryOpen(true)} aria-label="Geçmişi aç" title="Geçmiş" className="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700">

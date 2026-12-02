@@ -386,7 +386,7 @@ const PeygamberlerTarihi: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) =>
     }
 
     return (
-        <div className="font-roboto bg-gray-900 text-white min-h-[100dvh] p-4 flex flex-col items-center">
+        <div className="font-roboto bg-gray-900 text-white min-h-[100dvh] p-4 pb-nav flex flex-col items-center">
              {presentationData && (
                 <div className="fixed -left-[9999px] top-0 w-[1080px] p-8">
                     <div ref={presentationRef}>

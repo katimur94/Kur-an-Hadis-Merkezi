@@ -304,9 +304,9 @@ const NamazVakitleri: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
     };
 
     return (
-        <div className="flex flex-col h-dvh bg-gray-100 dark:bg-gray-900 text-gray-800 dark:text-gray-200 relative overflow-hidden">
+        <div className="flex flex-col h-app bg-gray-100 dark:bg-gray-900 text-gray-800 dark:text-gray-200 relative overflow-hidden">
             {notification && (
-                <div className={`fixed bottom-5 right-5 p-4 rounded-lg shadow-lg text-white z-50 animate-fade-in ${notification.type === 'success' ? 'bg-teal-500' : 'bg-red-500'}`}>
+                <div className={`fixed bottom-5 right-5 above-nav p-4 rounded-lg shadow-lg text-white z-50 animate-fade-in ${notification.type === 'success' ? 'bg-teal-500' : 'bg-red-500'}`}>
                     {notification.message}
                 </div>
             )}

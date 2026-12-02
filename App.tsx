@@ -1,6 +1,7 @@
 
 import React, { useState, useEffect, useRef, useCallback, Suspense } from 'react';
 import { lazyWithReload as lazy, ChunkErrorBoundary } from './components/ChunkErrorBoundary';
+import BottomNav, { type BottomNavView } from './components/BottomNav';
 import * as pako from 'pako';
 import axios from 'axios';
 const QuranReader = lazy(() => import('./components/QuranReader'));
@@ -278,6 +279,15 @@ const App: React.FC = () => {
         if (view === 'home') { goHome(); return; }
         // Eintrag im Browser-Verlauf, damit "Zurück" wieder zur Startseite führt.
         window.history.pushState({ dmDepth: historyDepth() + 1 }, '', `#/${VIEW_SLUGS[view]}`);
+        setCurrentView(view);
+    };
+
+    // Untere Leiste: zwischen Bereichen wechseln, ohne den Verlauf aufzublähen.
+    // "Zurück" führt danach immer zur Startseite, wie bei App-Tabs üblich.
+    const switchTab = (view: BottomNavView) => {
+        if (view === currentView) return;
+        if (view === 'home' || currentView === 'home') { navigateTo(view); return; }
+        window.history.replaceState({ dmDepth: historyDepth() }, '', `#/${VIEW_SLUGS[view]}`);
         setCurrentView(view);
     };
 
@@ -1074,7 +1084,7 @@ const App: React.FC = () => {
         content = <IlmiArastirma onGoHome={goHome} />;
     } else {
         content = (
-            <div className="min-h-[100dvh] bg-gray-100 dark:bg-gray-900 text-gray-800 dark:text-gray-200">
+            <div className="min-h-[100dvh] pb-nav bg-gray-100 dark:bg-gray-900 text-gray-800 dark:text-gray-200">
                 {notification && (<div className={`fixed top-5 right-5 p-4 rounded-lg shadow-lg text-white z-[100] animate-fade-in ${notification.type === 'success' ? 'bg-teal-500' : 'bg-red-500'}`}>{notification.message}</div>)}
 
                 <div className="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 space-y-8">
@@ -1617,6 +1627,7 @@ const App: React.FC = () => {
             <Suspense fallback={<div className="min-h-[100dvh] flex items-center justify-center bg-gray-100 dark:bg-gray-900" role="status" aria-label="Yükleniyor"><Spinner /></div>}>
                 {content}
             </Suspense>
+            <BottomNav current={currentView} onSelect={switchTab} />
             </ChunkErrorBoundary>
         </LugatContextProvider>
     );
