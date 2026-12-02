@@ -207,7 +207,9 @@ export default async (req: Request, context?: { ip?: string }): Promise<Response
             return jsonResponse(200, { positions: parseTdvPositions(response.text ?? '', read), read }, corsHeaders);
         } catch (err: any) {
             console.warn('[gemini fn] tdvResearch failed', err?.message ?? err);
-            return jsonResponse(200, { positions: [], read: [], failed: true }, corsHeaders);
+            const raw = String(err?.message ?? err);
+            const reason = raw === 'PROXY_TIMEOUT' ? 'timeout' : /RESOURCE_EXHAUSTED|quota|429/i.test(raw) ? 'quota' : /UNAVAILABLE|503/i.test(raw) ? 'busy' : raw.slice(0, 160);
+            return jsonResponse(200, { positions: [], read: [], failed: true, reason }, corsHeaders);
         }
     }
 
