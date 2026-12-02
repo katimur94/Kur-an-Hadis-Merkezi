@@ -1,5 +1,6 @@
 
-import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useCallback, Suspense } from 'react';
+import { lazyWithReload as lazy, ChunkErrorBoundary } from './components/ChunkErrorBoundary';
 import * as pako from 'pako';
 import axios from 'axios';
 const QuranReader = lazy(() => import('./components/QuranReader'));
@@ -1612,9 +1613,11 @@ const App: React.FC = () => {
 
     return (
         <LugatContextProvider>
+            <ChunkErrorBoundary>
             <Suspense fallback={<div className="min-h-[100dvh] flex items-center justify-center bg-gray-100 dark:bg-gray-900" role="status" aria-label="Yükleniyor"><Spinner /></div>}>
                 {content}
             </Suspense>
+            </ChunkErrorBoundary>
         </LugatContextProvider>
     );
 };
