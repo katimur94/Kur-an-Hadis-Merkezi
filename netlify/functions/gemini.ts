@@ -88,7 +88,6 @@ const parseTdvPositions = (text: string, read: string[]) => {
     try { data = JSON.parse(jsonText); } catch { return []; }
     const title = typeof data?.title === 'string' ? data.title.replace(/\s*-\s*TDV.*$/i, '').trim().slice(0, 80) : '';
     const seen = new Set<string>();
-    const quotes = new Set<string>();
     const out: { madhab: string; position: string; quote: string; url: string; title: string }[] = [];
     for (const p of Array.isArray(data?.positions) ? data.positions : []) {
         const madhab = MADHABS.find(([re]) => re.test(String(p?.madhab ?? '')))?.[1];
@@ -97,9 +96,9 @@ const parseTdvPositions = (text: string, read: string[]) => {
         const quote = String(p?.quote ?? '').trim().replace(/^["“”']+|["“”']+$/g, '').slice(0, 400);
         // Nur übernehmen, wenn Google die genannte Seite wirklich gelesen hat und ein Zitat da ist.
         if (!madhab || seen.has(madhab) || !position || quote.length < 20 || !read.includes(url)) continue;
-        if (!MADHAB_IN_QUOTE[madhab].test(quote) || quotes.has(quote)) continue;
+        // Ein Satz darf mehrere Mezhepler belegen (z. B. „Şâfiî ve Hanbelîler’e göre …“), muss sie aber nennen.
+        if (!MADHAB_IN_QUOTE[madhab].test(quote)) continue;
         seen.add(madhab);
-        quotes.add(quote);
         out.push({ madhab, position, quote, url, title });
     }
     return out;
