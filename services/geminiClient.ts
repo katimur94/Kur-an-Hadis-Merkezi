@@ -161,7 +161,7 @@ export const researchTdv = async (question: string, terms: string[]): Promise<Td
     const model = await getGeminiModel().catch(() => FALLBACK_MODEL);
     const attempt = async (): Promise<{ positions: TdvPosition[]; failed: boolean }> => {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 18_000);
+        const timer = setTimeout(() => controller.abort(), 29_000);
         try {
             const res = await fetch(PROXY_ENDPOINT, {
                 method: 'POST',
@@ -169,11 +169,12 @@ export const researchTdv = async (question: string, terms: string[]): Promise<Td
                 body: JSON.stringify({ action: 'tdvResearch', model, question, terms }),
                 signal: controller.signal,
             });
-            if (!res.ok) return { positions: [], failed: res.status >= 500 };
+            if (!res.ok) return { positions: [], failed: res.status === 503 };
             const data = await res.json();
-            return { positions: Array.isArray(data?.positions) ? data.positions as TdvPosition[] : [], failed: !!data?.failed };
+            // Nur bei "überlastet" lohnt ein zweiter Versuch; ein Zeitüberschreiten würde sich wiederholen.
+            return { positions: Array.isArray(data?.positions) ? data.positions as TdvPosition[] : [], failed: data?.reason === 'busy' };
         } catch {
-            return { positions: [], failed: true };
+            return { positions: [], failed: false };
         } finally {
             clearTimeout(timer);
         }

@@ -197,8 +197,8 @@ export default async (req: Request, context?: { ip?: string }): Promise<Response
                     contents: tdvPrompt(question, urls),
                     config: { tools: [{ urlContext: {} }], maxOutputTokens: 2048, temperature: 0.1, thinkingConfig: { thinkingLevel: 'low' } } as any,
                 }),
-                // Normal 2–5 s. Hängt Gemini (kommt vor), lieber früh abbrechen: der Browser versucht es einmal neu.
-                new Promise<never>((_, reject) => setTimeout(() => reject(new Error('PROXY_TIMEOUT')), 14_000)),
+                // Lange Artikel (z. B. „Zekât“) brauchen über 14 s. Läuft parallel zur restlichen Antwort.
+                new Promise<never>((_, reject) => setTimeout(() => reject(new Error('PROXY_TIMEOUT')), REQUEST_TIMEOUT_MS)),
             ]);
             const meta: any[] = response.candidates?.[0]?.urlContextMetadata?.urlMetadata ?? [];
             const read = meta
