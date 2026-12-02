@@ -4,6 +4,7 @@ import { verifyAyahItems, findHadithItems, tidyGeneratedObject } from '../servic
 import { parseJsonLoose } from '../services/verifiedSearch';
 import { getGeminiClient, getGeminiModel } from '../services/geminiClient';
 import * as htmlToImage from 'html-to-image';
+import { ensureFont } from '../services/fontLoader';
 
 // --- TYPES & INTERFACES ---
 interface ProphetData {
@@ -173,6 +174,8 @@ const PeygamberlerTarihi: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) =>
     // Feature-specific States
     const [isDownloading, setIsDownloading] = useState(false);
     const [presentationData, setPresentationData] = useState<GeneratedContent | null>(null);
+    // Diese Seite nutzt eigene Schriften; sie werden nur hier geladen.
+    useEffect(() => { ensureFont('Orbitron'); ensureFont('Roboto'); }, []);
     
     // Refs
    const ai = useRef(getGeminiClient());
@@ -312,6 +315,7 @@ const PeygamberlerTarihi: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) =>
         setError(null);
         try {
             // Erst rendern lassen und Custom-Fonts laden, sonst wird das PNG leer/unvollständig.
+            await Promise.all([ensureFont('Roboto'), ensureFont('Orbitron')]);
             await document.fonts.ready;
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             const dataUrl = await htmlToImage.toPng(presentationRef.current, {

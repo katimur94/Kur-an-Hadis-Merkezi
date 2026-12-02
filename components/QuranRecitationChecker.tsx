@@ -7,6 +7,7 @@ import { createRecitationMatcher, normalizeText, isWordMatch, type RecitationMat
 import { useRecitationRecognition, IS_ANDROID, type RecognitionStopReason } from '../hooks/useRecitationRecognition';
 import type { SurahSummary, CombinedAyah, WordAnalysisResult, PageAnalysis } from '../types';
 import Spinner from './Spinner';
+import { ensureFont, ensureFonts } from '../services/fontLoader';
 
 interface LiveWordStatus {
     status: MatchStatus;
@@ -264,6 +265,7 @@ const QuranRecitationChecker: React.FC<{ onGoHome: () => void }> = ({ onGoHome }
     useEffect(() => {
         localStorage.setItem('recitationFontSize', fontSize.toString());
         localStorage.setItem('recitationFontFamily', fontFamily);
+        ensureFont(fontFamily);
     }, [fontSize, fontFamily]);
 
     // Live tracking: inkrementeller Matcher statt Komplett-Rescan bei jedem Interim-Result.
@@ -604,7 +606,7 @@ ASR hatalarını (benzer sesli kelimeler, birleşik yazımlar) hata olarak sayma
                         <div className="space-y-6">
                             <div>
                                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Yazı Tipi (Arapça)</label>
-                                <select value={fontFamily} onChange={e => setFontFamily(e.target.value)} className="w-full p-2 border border-gray-300 rounded-md dark:bg-gray-700 dark:border-gray-600 focus:ring-teal-500 focus:border-teal-500">
+                                <select value={fontFamily} onFocus={() => ensureFonts(FONT_LIST.map(f => f.value))} onPointerDown={() => ensureFonts(FONT_LIST.map(f => f.value))} onChange={e => setFontFamily(e.target.value)} className="w-full p-2 border border-gray-300 rounded-md dark:bg-gray-700 dark:border-gray-600 focus:ring-teal-500 focus:border-teal-500">
                                     {FONT_LIST.map(font => <option key={font.name} value={font.value} style={{ fontFamily: font.value }}>{font.name}</option>)}
                                 </select>
                             </div>

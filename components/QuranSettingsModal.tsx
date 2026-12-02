@@ -1,5 +1,6 @@
 import React from 'react';
 import { FONT_LIST } from '../hooks/useQuranSettings';
+import { ensureFonts } from '../services/fontLoader';
 import type { Reciter } from '../types';
 
 const CloseIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" /></svg>);
@@ -41,7 +42,7 @@ const QuranSettingsModal: React.FC<QuranSettingsModalProps> = ({
                     </div>
                     <div>
                         <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Yazı Tipi (Arapça)</label>
-                        <select value={fontFamily} onChange={e => setFontFamily(e.target.value)} className="w-full p-2 border border-gray-300 rounded-md dark:bg-gray-700 dark:border-gray-600 focus:ring-teal-500 focus:border-teal-500">
+                        <select value={fontFamily} onFocus={() => ensureFonts(FONT_LIST.map(f => f.value))} onPointerDown={() => ensureFonts(FONT_LIST.map(f => f.value))} onChange={e => setFontFamily(e.target.value)} className="w-full p-2 border border-gray-300 rounded-md dark:bg-gray-700 dark:border-gray-600 focus:ring-teal-500 focus:border-teal-500">
                             {FONT_LIST.map(font => <option key={font.name} value={font.value} style={{ fontFamily: font.value }}>{font.name}</option>)}
                         </select>
                     </div>

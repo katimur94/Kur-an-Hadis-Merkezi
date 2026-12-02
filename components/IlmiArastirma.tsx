@@ -9,6 +9,7 @@ import Spinner from './Spinner';
 import { HighlightableText } from './Lugat';
 import { VerifiedBadge, LegacyWarning } from './EvidenceCards';
 import type { ArastirmaRaporu, IlmiArastirmaHistoryItem as HistoryItem } from '../types';
+import { ensureFont } from '../services/fontLoader';
 
 
 // --- ICONS ---
@@ -279,7 +280,9 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
         const filename = `kapsamli-arama-${(response.konuBasligi || 'rapor').replace(/[\s/\\?%*:|"<>]/g, '_')}`;
 
         if (type === 'png') {
-            htmlToImage.toPng(node, { pixelRatio: 2, cacheBust: true, backgroundColor: '#0a192f' })
+            ensureFont('Orbitron')
+                .then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+                .then(() => htmlToImage.toPng(node, { pixelRatio: 2, cacheBust: true, backgroundColor: '#0a192f' }))
                 .then((dataUrl) => {
                     const link = document.createElement('a');
                     link.download = `${filename}.png`;
