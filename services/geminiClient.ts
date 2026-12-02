@@ -158,22 +158,26 @@ export interface TdvPosition { madhab: string; position: string; quote: string; 
  */
 export const researchTdv = async (question: string, terms: string[]): Promise<TdvPosition[]> => {
     if (!terms.length) return [];
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 25_000);
-    try {
-        const model = await getGeminiModel();
-        const res = await fetch(PROXY_ENDPOINT, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'tdvResearch', model, question, terms }),
-            signal: controller.signal,
-        });
-        if (!res.ok) return [];
-        const data = await res.json();
-        return Array.isArray(data?.positions) ? data.positions as TdvPosition[] : [];
-    } catch {
-        return [];
-    } finally {
-        clearTimeout(timer);
-    }
+    const model = await getGeminiModel().catch(() => FALLBACK_MODEL);
+    const attempt = async (): Promise<{ positions: TdvPosition[]; failed: boolean }> => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 18_000);
+        try {
+            const res = await fetch(PROXY_ENDPOINT, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'tdvResearch', model, question, terms }),
+                signal: controller.signal,
+            });
+            if (!res.ok) return { positions: [], failed: res.status >= 500 };
+            const data = await res.json();
+            return { positions: Array.isArray(data?.positions) ? data.positions as TdvPosition[] : [], failed: !!data?.failed };
+        } catch {
+            return { positions: [], failed: true };
+        } finally {
+            clearTimeout(timer);
+        }
+    };
+    const first = await attempt();
+    return first.failed ? (await attempt()).positions : first.positions;
 };
