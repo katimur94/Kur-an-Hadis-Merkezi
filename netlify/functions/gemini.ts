@@ -133,11 +133,11 @@ export default async (req: Request, context?: { ip?: string }): Promise<Response
         }
     }
 
-    // TEST (vorläufig): Kann Gemini TDV-Artikel über Googles eigenen Zugang lesen?
+    // TEST (vorläufig, wird wieder entfernt): Kann Gemini TDV-Artikel über Googles eigenen Zugang lesen?
     if (body?.action === 'tdvProbe') {
         const prompt = String(body.prompt ?? '').slice(0, 4000);
         const model = ALLOWED_MODELS.has(body.model) ? body.model : MODEL_CANDIDATES[0];
-        if (!prompt.includes('islamansiklopedisi.org.tr')) return jsonResponse(400, { error: 'bad prompt' }, corsHeaders);
+        if (!prompt.includes('islamansiklopedisi.org.tr')) return jsonResponse(400, { error: 'bad prompt', probe: 2 }, corsHeaders);
         const tools: any[] = [];
         if (body.tools !== 'search') tools.push({ urlContext: {} });
         if (body.tools !== 'url') tools.push({ googleSearch: {} });
