@@ -67,13 +67,20 @@ Soru: "${question}"
 Görev: Hanefî, Şâfiî, Mâlikî ve Hanbelî mezheplerinin bu sorudaki görüşünü SADECE okuduğun sayfa metnine dayanarak çıkar. Kendi bilgini ekleme.
 Her mezhep için:
 - "position": görüşün 1-3 cümlelik sade Türkçe özeti.
-- "quote": sayfadan o mezhebin görüşünü gösteren, kelimesi kelimesine kopyalanmış kısa bir cümle (en fazla 300 karakter).
+- "quote": sayfadan o mezhebin görüşünü gösteren, kelimesi kelimesine kopyalanmış kısa bir cümle (en fazla 300 karakter). Alıntıda mezhebin ya da imamının adı (Hanefî/Ebû Hanîfe, Şâfiî, Mâlik/Mâlikî, Hanbelî/Ahmed b. Hanbel) açıkça geçmeli; genel tanım cümlesi alıntılama.
 - "url": alıntının geçtiği sayfanın adresi (yukarıdaki listeden).
-Sayfada bir mezhebin görüşü geçmiyorsa o mezhebi listeye koyma.
+Sayfada bir mezhebin görüşü adıyla geçmiyorsa o mezhebi listeye KOYMA (tahmin etme, başka mezhebin görüşünü ona yükleme).
 Cevabı SADECE şu biçimde JSON olarak ver, başka bir şey yazma:
 {"positions":[{"madhab":"Hanefî","position":"...","quote":"...","url":"..."}],"title":"okunan maddenin başlığı"}`;
 
 const MADHABS: [RegExp, string][] = [[/hanef/i, 'Hanefi'], [/[şs][aâ]f/i, 'Şafii'], [/m[aâ]lik/i, 'Maliki'], [/hanbel/i, 'Hanbeli']];
+// Das Zitat muss den Mezhep (oder seinen Imam) selbst nennen, sonst ist es kein Beleg für dessen Ansicht.
+const MADHAB_IN_QUOTE: Record<string, RegExp> = {
+    Hanefi: /Hanef[iî]|Eb[uû] Han[iî]fe/i,
+    'Şafii': /[ŞS][aâ]f[iî]/i,
+    Maliki: /M[aâ]lik/i,
+    Hanbeli: /Hanbel/i,
+};
 
 const parseTdvPositions = (text: string, read: string[]) => {
     const jsonText = text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1);
@@ -81,6 +88,7 @@ const parseTdvPositions = (text: string, read: string[]) => {
     try { data = JSON.parse(jsonText); } catch { return []; }
     const title = typeof data?.title === 'string' ? data.title.replace(/\s*-\s*TDV.*$/i, '').trim().slice(0, 80) : '';
     const seen = new Set<string>();
+    const quotes = new Set<string>();
     const out: { madhab: string; position: string; quote: string; url: string; title: string }[] = [];
     for (const p of Array.isArray(data?.positions) ? data.positions : []) {
         const madhab = MADHABS.find(([re]) => re.test(String(p?.madhab ?? '')))?.[1];
@@ -89,7 +97,9 @@ const parseTdvPositions = (text: string, read: string[]) => {
         const quote = String(p?.quote ?? '').trim().replace(/^["“”']+|["“”']+$/g, '').slice(0, 400);
         // Nur übernehmen, wenn Google die genannte Seite wirklich gelesen hat und ein Zitat da ist.
         if (!madhab || seen.has(madhab) || !position || quote.length < 20 || !read.includes(url)) continue;
+        if (!MADHAB_IN_QUOTE[madhab].test(quote) || quotes.has(quote)) continue;
         seen.add(madhab);
+        quotes.add(quote);
         out.push({ madhab, position, quote, url, title });
     }
     return out;
