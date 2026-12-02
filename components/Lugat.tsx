@@ -1,6 +1,6 @@
 
 import React, { createContext, useState, useContext, useCallback, ReactNode, useRef, useEffect } from 'react';
-import { Type } from "@google/genai";
+import { Type } from "../services/schemaType";
 import { getGeminiClient, getGeminiModel } from '../services/geminiClient';
 import Spinner from './Spinner';
 import { GlobalTextSelection } from './GlobalTextSelection';

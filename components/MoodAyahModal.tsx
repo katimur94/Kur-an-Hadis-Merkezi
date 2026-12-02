@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { getGeminiClient, getGeminiModel } from '../services/geminiClient';
 import { getAyahDetails } from '../services/api';
+import { fetchVerifiedAyah } from '../services/hadithService';
 import Spinner from './Spinner';
 
 interface MoodAyahModalProps {
@@ -41,6 +42,7 @@ const MoodAyahModal: React.FC<MoodAyahModalProps> = ({ isOpen, setIsOpen, onGoTo
     const [result, setResult] = useState<any>(null);
     const [selectedMood, setSelectedMood] = useState<string>('');
     const [isNavigating, setIsNavigating] = useState(false);
+    const [errorDetail, setErrorDetail] = useState('');
     const ai = useRef(getGeminiClient());
 
     const fetchAyahForMood = async (moodQuery: string, label: string) => {
@@ -57,29 +59,36 @@ Cevabını SADECE aşağıdaki JSON formatında, hiçbir ek yorum eklemeden dön
 {
     "surahNumber": (sayısal),
     "ayahInSurah": (sayısal),
-    "surahName": "Sure Adı",
-    "arabicText": "Arapça Orjinal Metni",
-    "turkishTranslation": "Türkçe Meali",
     "explanation": "Bu ayet, hissettiğin duyguya karşı..."
-}`;
+}
+Ayet metnini veya mealini YAZMA; metin Kur'an veri tabanından eklenecek. Sure ve ayet numarasından emin olduğun bir ayet seç.`;
 
             const response = await ai.current.models.generateContent({
                 model: await getGeminiModel(),
                 contents: prompt,
-                config: { temperature: 0.7 }
+                config: { temperature: 0.7, responseMimeType: 'application/json', maxOutputTokens: 1024 }
             });
 
             const jsonMatch = response.text.match(/\{[\s\S]*\}/);
             if (!jsonMatch) throw new Error("JSON bulunamadı.");
 
             const data = JSON.parse(jsonMatch[0]);
-
-            // To navigate, we need the page. We'll fetch it via api later if user clicks "Oku", but we can also require it in JSON if needed. 
-            // For now, let's just show it.
-            setResult(data);
+            // Ayet-Text und Meal immer aus der Kur'an-Datenbank (Diyanet meali), nie von der KI.
+            const verified = await fetchVerifiedAyah(`${data.surahNumber}:${data.ayahInSurah}`);
+            if (!verified) throw new Error('Ayet doğrulanamadı.');
+            setResult({
+                ...data,
+                surahNumber: verified.surah,
+                ayahInSurah: verified.ayah,
+                surahName: verified.surahName,
+                arabicText: verified.arabicText,
+                turkishTranslation: verified.turkishText,
+                url: verified.url,
+            });
             setStatus('result');
         } catch (error) {
             console.error(error);
+            setErrorDetail(error instanceof Error ? error.message : '');
             setStatus('error');
         }
     };
@@ -139,6 +148,11 @@ Cevabını SADECE aşağıdaki JSON formatında, hiçbir ek yorum eklemeden dön
                                 <p className="text-gray-800 dark:text-gray-200 font-medium text-xl leading-relaxed italic">
                                     "{result.turkishTranslation}"
                                 </p>
+                                {result.url && (
+                                    <a href={result.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 mt-4 min-h-11 px-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400 hover:underline">
+                                        ✓ Diyanet meali · quran.com'da aç ↗
+                                    </a>
+                                )}
                             </div>
 
                             <div className="bg-teal-50 dark:bg-teal-900/20 p-5 rounded-2xl border border-teal-100 dark:border-teal-800/50 text-left shadow-sm">
@@ -146,6 +160,7 @@ Cevabını SADECE aşağıdaki JSON formatında, hiçbir ek yorum eklemeden dön
                                     <div className="text-2xl mr-3">💡</div>
                                     <p className="text-sm md:text-base text-gray-700 dark:text-gray-300 leading-relaxed font-medium">
                                         {result.explanation}
+                                        <span className="block mt-2 text-xs text-gray-500 dark:text-gray-400">Bu açıklama yapay zekâya aittir; ayet metni ve meal Kur'an veritabanından alınmıştır.</span>
                                     </p>
                                 </div>
                             </div>
@@ -181,7 +196,8 @@ Cevabını SADECE aşağıdaki JSON formatında, hiçbir ek yorum eklemeden dön
                     {status === 'error' && (
                         <div className="text-center py-20 flex flex-col items-center">
                             <div className="text-5xl mb-4">⚠️</div>
-                            <p className="text-red-500 font-bold text-lg mb-6">Bir hata oluştu veya yapay zeka bağlantısı kurulamadı.</p>
+                            <p className="text-red-500 font-bold text-lg mb-2">Bir hata oluştu veya yapay zeka bağlantısı kurulamadı.</p>
+                            {errorDetail && <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">{errorDetail}</p>}
                             <button onClick={() => setStatus('idle')} className="px-8 py-3 bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-gray-200 font-bold rounded-xl border border-gray-200 dark:border-gray-700 hover:bg-gray-200 transition-colors shadow-sm">Geri Git ve Yeniden Dene</button>
                         </div>
                     )}

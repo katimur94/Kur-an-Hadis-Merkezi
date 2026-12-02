@@ -140,7 +140,7 @@ export const GlobalTextSelection: React.FC = () => {
             )}
 
             {showNotification && (
-                <div className="fixed bottom-10 left-1/2 -translate-x-1/2 px-4 py-2 bg-green-500 text-white text-sm font-bold rounded-full shadow-lg z-[150] animate-fade-in">
+                <div className="fixed bottom-10 left-1/2 above-nav -translate-x-1/2 px-4 py-2 bg-green-500 text-white text-sm font-bold rounded-full shadow-lg z-[150] animate-fade-in">
                     Lesezeichen / Not kaydedildi!
                 </div>
             )}

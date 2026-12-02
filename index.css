@@ -175,3 +175,18 @@
 .animate-download-bounce {
     animation: downloadBounce 1.5s infinite ease-in-out;
 }
+/* ---------------------------------------------------------------------------
+   Untere Navigationsleiste (nur Handy). Ansichten nutzen .h-app statt h-dvh,
+   damit sie genau über der Leiste enden. Beim Tippen (Tastatur offen) wird
+   die Leiste ausgeblendet (Klasse .typing, gesetzt in BottomNav.tsx).
+   --------------------------------------------------------------------------- */
+:root { --nav-h: 0px; }
+@media (max-width: 767px) {
+    :root { --nav-h: calc(3.75rem + env(safe-area-inset-bottom)); }
+    :root.typing { --nav-h: 0px; }
+    :root.typing .bottom-nav { display: none; }
+}
+.bottom-nav { padding-bottom: env(safe-area-inset-bottom); }
+.h-app { height: calc(100dvh - var(--nav-h)); }
+.above-nav { margin-bottom: var(--nav-h); }
+.pb-nav { padding-bottom: var(--nav-h); }

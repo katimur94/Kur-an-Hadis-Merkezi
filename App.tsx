@@ -1,30 +1,55 @@
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, Suspense } from 'react';
+import { lazyWithReload as lazy, ChunkErrorBoundary } from './components/ChunkErrorBoundary';
+import BottomNav, { type BottomNavView } from './components/BottomNav';
 import * as pako from 'pako';
 import axios from 'axios';
-import QuranReader from './components/QuranReader';
-import HadithSearch from './components/HadithSearch';
-import QuranRecitationChecker from './components/QuranRecitationChecker';
-import FiqhChat from './components/FiqhChat';
-import RisaleSearch from './components/RisaleSearch';
-import NamazVakitleri from './components/NamazVakitleri';
-import DuaSearch from './components/DuaSearch';
-import PeygamberlerTarihi from './components/PeygamberlerTarihi';
-import Zikirmatik from './components/Zikirmatik';
-import IlmiArastirma from './components/IlmiArastirma';
+const QuranReader = lazy(() => import('./components/QuranReader'));
+const HadithSearch = lazy(() => import('./components/HadithSearch'));
+const QuranRecitationChecker = lazy(() => import('./components/QuranRecitationChecker'));
+const FiqhChat = lazy(() => import('./components/FiqhChat'));
+const RisaleSearch = lazy(() => import('./components/RisaleSearch'));
+const NamazVakitleri = lazy(() => import('./components/NamazVakitleri'));
+const DuaSearch = lazy(() => import('./components/DuaSearch'));
+const PeygamberlerTarihi = lazy(() => import('./components/PeygamberlerTarihi'));
+const Zikirmatik = lazy(() => import('./components/Zikirmatik'));
+const IlmiArastirma = lazy(() => import('./components/IlmiArastirma'));
 import { LugatContextProvider } from './components/Lugat';
 import { getAyahDetails } from './services/api';
-import { Type } from "@google/genai";
+import { Type } from './services/schemaType';
+import { fetchVerifiedAyah, fetchVerifiedHadith } from './services/hadithService';
+import type { VerifiedHadith } from './types';
 import { getGeminiClient, getGeminiModel } from './services/geminiClient';
 import Spinner from './components/Spinner';
 import MoodAyahModal from './components/MoodAyahModal';
 import { GlobalNotesModal } from './components/GlobalNotesModal';
 import { QRCodeCanvas } from 'qrcode.react';
-import { Html5QrcodeScanner } from 'html5-qrcode';
 import type { HadithResult, SourceInfo } from './types';
 
 
 type View = 'home' | 'quran' | 'hadith' | 'recitation' | 'fiqh' | 'risale' | 'namaz' | 'dua' | 'peygamberler' | 'zikirmatik' | 'ilmiArastirma';
+
+// Jeder Bereich bekommt eine eigene Adresse (#/hadis usw.). So funktionieren
+// Zurück-Geste, Zurück-Taste, Lesezeichen und Neuladen wie bei einer echten App.
+const VIEW_SLUGS: Record<View, string> = {
+    home: '', quran: 'kuran', hadith: 'hadis', recitation: 'kiraat', fiqh: 'fikih', risale: 'risale',
+    namaz: 'namaz', dua: 'dua', peygamberler: 'peygamberler', zikirmatik: 'zikirmatik', ilmiArastirma: 'arastirma',
+};
+const VIEW_TITLES: Record<View, string> = {
+    home: 'Dijital Medrese', quran: "Kur'an Oku", hadith: 'Hadis Ara', recitation: 'Kıraat Asistanı', fiqh: 'Fıkıh Sor',
+    risale: 'Risale-i Nur', namaz: 'Namaz Vakitleri', dua: 'Dua & Zikir', peygamberler: 'Peygamberler',
+    zikirmatik: 'Zikirmatik', ilmiArastirma: 'Kapsamlı Arama',
+};
+const viewFromHash = (hash: string): View => {
+    if (hash.startsWith('#/?')) return 'home'; // Import-Links
+    const slug = hash.replace(/^#\/?/, '').split(/[?/]/)[0];
+    const match = (Object.keys(VIEW_SLUGS) as View[]).find(v => VIEW_SLUGS[v] === slug);
+    return match ?? 'home';
+};
+const historyDepth = (): number => {
+    const d = (window.history.state as { dmDepth?: number } | null)?.dmDepth;
+    return typeof d === 'number' && d > 0 ? d : 0;
+};
 
 // --- Dashboard Types ---
 interface PrayerData {
@@ -33,8 +58,22 @@ interface PrayerData {
     timeRemaining: string;
 }
 
+// Bekannte, eigenständig verständliche Ayetler für "Günün Ayeti". Der Text wird
+// immer aus der Kur'an-Datenbank geladen, nicht von der KI geschrieben.
+const DAILY_AYAH_REFS = [
+    '2:152', '2:153', '2:186', '2:201', '2:255', '2:286', '3:8', '3:26', '3:139', '3:159', '3:173', '3:185',
+    '3:200', '4:36', '6:162', '7:23', '7:56', '9:51', '11:6', '13:11', '13:28', '14:7', '16:97', '16:128',
+    '17:23', '17:80', '20:114', '21:87', '25:63', '25:74', '28:24', '29:45', '29:69', '33:41', '39:53', '40:60',
+    '41:30', '49:10', '49:13', '50:16', '57:4', '59:18', '64:16', '65:3', '67:2', '93:5', '94:5', '94:6',
+];
+// Günün Hadisi: Nevevî'nin Kırk Hadisi (42) und 40 Kudsî Hadis, täglich rotierend.
+// Nur Nevevî: Für Kudsî 40 gibt es keine türkische Übersetzung in der Datenbank.
+const DAILY_HADITH_POOL: { book: 'nawawi' | 'qudsi'; n: number }[] =
+    Array.from({ length: 42 }, (_, i) => ({ book: 'nawawi' as const, n: i + 1 }));
+
 interface AyetInspiration {
     type: 'Ayet';
+    url?: string;
     arabicText: string;
     text: string;
     source: string;
@@ -43,6 +82,8 @@ interface AyetInspiration {
 }
 interface HadisInspiration {
     type: 'Hadis';
+    url?: string;
+    verifiedData?: VerifiedHadith;
     arabicText: string;
     text: string; // This is the turkishText for display
     source: string;
@@ -110,7 +151,7 @@ declare global {
 // --- ICONS ---
 const CloseIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" /></svg>);
 const CheckIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" /></svg>);
-const CopyIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 0 1-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 0 0 1 1.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 0 0 0-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 0 1-1.125-1.125v-9.25m9.375 0-9.375 0" /></svg>);
+const CopyIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 0 1-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 0 1 1.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 9.06 0 0 0-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 0 1-1.125-1.125v-9.25m9.375 0-9.375 0" /></svg>);
 const SunIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="M12 3v2.25m6.364.386-1.591 1.591M21 12h-2.25m-.386 6.364-1.591-1.591M12 18.75V21m-4.95-4.243-1.591 1.591M5.25 12H3m4.243-4.95L6.343 6.343M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z" /></svg>);
 const MoonIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="M21.752 15.002A9.72 9.72 0 0 1 18 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 0 0 3 11.25c0 5.385 4.365 9.75 9.75 9.75 2.733 0 5.24-.992 7.152-2.644Z" /></svg>);
 const FullscreenEnterIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75v4.5m0-4.5h-4.5m4.5 0L15 9m5.25 11.25v-4.5m0 4.5h-4.5m4.5 0L15 15" /></svg>);
@@ -132,7 +173,7 @@ const ArrowUpTrayIcon: React.FC<{ className?: string }> = ({ className }) => (<s
 
 
 const App: React.FC = () => {
-    const [currentView, setCurrentView] = useState<View>('home');
+    const [currentView, setCurrentView] = useState<View>(() => (typeof window === 'undefined' ? 'home' : viewFromHash(window.location.hash)));
     const [isInfoModalOpen, setInfoModalOpen] = useState(false);
     const [isBackupModalOpen, setBackupModalOpen] = useState(false);
     const [backupTab, setBackupTab] = useState<'create' | 'restore'>('create');
@@ -142,6 +183,26 @@ const App: React.FC = () => {
     const [isScanningQR, setIsScanningQR] = useState(false);
     const [notification, setNotification] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
     const [isFullScreen, setIsFullScreen] = useState(!!document.fullscreenElement);
+    // iPhone/iPad Safari kennt keinen Vollbildmodus; als installierte App ist er ohnehin unnötig.
+    const canFullScreen = typeof document !== 'undefined' && !!document.documentElement.requestFullscreen
+        && !window.matchMedia('(display-mode: standalone)').matches;
+    const [installPrompt, setInstallPrompt] = useState<any>(null);
+    useEffect(() => {
+        const onPrompt = (e: Event) => { e.preventDefault(); setInstallPrompt(e); };
+        const onInstalled = () => setInstallPrompt(null);
+        window.addEventListener('beforeinstallprompt', onPrompt);
+        window.addEventListener('appinstalled', onInstalled);
+        return () => {
+            window.removeEventListener('beforeinstallprompt', onPrompt);
+            window.removeEventListener('appinstalled', onInstalled);
+        };
+    }, []);
+    const handleInstall = async () => {
+        if (!installPrompt) return;
+        installPrompt.prompt();
+        try { await installPrompt.userChoice; } catch { /* ignore */ }
+        setInstallPrompt(null);
+    };
     const [theme, setTheme] = useState(() => {
         if (localStorage.getItem('theme') === 'dark') return 'dark';
         if (localStorage.getItem('theme') === 'light') return 'light';
@@ -186,33 +247,69 @@ const App: React.FC = () => {
     };
 
     useEffect(() => {
-        if (isScanningQR) {
-            const scanner = new Html5QrcodeScanner(
-                "qr-reader",
-                { fps: 10, qrbox: { width: 250, height: 250 } },
-                /* verbose= */ false
-            );
-            scanner.render(
+        if (!isScanningQR) return;
+        // Der QR-Leser ist groß (~350 KB) und wird nur hier gebraucht: erst bei Bedarf laden.
+        let cancelled = false;
+        let scanner: { clear: () => Promise<void> } | null = null;
+        import('html5-qrcode').then(({ Html5QrcodeScanner }) => {
+            if (cancelled) return;
+            const s = new Html5QrcodeScanner("qr-reader", { fps: 10, qrbox: { width: 250, height: 250 } }, false);
+            scanner = s;
+            s.render(
                 (decodedText) => {
                     setRestoreCode(decodedText);
                     setIsScanningQR(false);
-                    scanner.clear().catch(console.error);
+                    s.clear().catch(console.error);
                     showNotification("QR Kod başarıyla okundu! Geri Yükle butonuna basabilirsiniz.", "success");
                 },
-                (error) => {
-                    // ignore frequent internal errors during scanning
-                }
+                () => { /* häufige interne Fehler beim Scannen ignorieren */ }
             );
-
-            return () => {
-                scanner.clear().catch(console.error);
-            };
-        }
+        }).catch(() => {
+            setIsScanningQR(false);
+            showNotification("QR okuyucu yüklenemedi. İnternet bağlantınızı kontrol edin.", "error");
+        });
+        return () => {
+            cancelled = true;
+            scanner?.clear().catch(console.error);
+        };
     }, [isScanningQR]);
 
     const navigateTo = (view: View) => {
+        if (view === currentView) return;
+        if (view === 'home') { goHome(); return; }
+        // Eintrag im Browser-Verlauf, damit "Zurück" wieder zur Startseite führt.
+        window.history.pushState({ dmDepth: historyDepth() + 1 }, '', `#/${VIEW_SLUGS[view]}`);
         setCurrentView(view);
     };
+
+    // Untere Leiste: zwischen Bereichen wechseln, ohne den Verlauf aufzublähen.
+    // "Zurück" führt danach immer zur Startseite, wie bei App-Tabs üblich.
+    const switchTab = (view: BottomNavView) => {
+        if (view === currentView) return;
+        if (view === 'home' || currentView === 'home') { navigateTo(view); return; }
+        window.history.replaceState({ dmDepth: historyDepth() }, '', `#/${VIEW_SLUGS[view]}`);
+        setCurrentView(view);
+    };
+
+    // Zurück-Geste / Zurück-Taste: Ansicht aus der Adresse übernehmen.
+    useEffect(() => {
+        const onPop = () => {
+            const view = viewFromHash(window.location.hash);
+            setCurrentView(view);
+            if (view === 'home') {
+                setIsNavigating(false);
+                setInitialQuranPage(null);
+                setHighlightAyah(null);
+            }
+        };
+        window.addEventListener('popstate', onPop);
+        return () => window.removeEventListener('popstate', onPop);
+    }, []);
+
+    useEffect(() => {
+        document.title = currentView === 'home' ? VIEW_TITLES.home : `${VIEW_TITLES[currentView]} · Dijital Medrese`;
+        window.scrollTo(0, 0);
+    }, [currentView]);
 
     const handleUrlImport = async () => {
         const hash = window.location.hash;
@@ -253,6 +350,8 @@ const App: React.FC = () => {
 
                 if (validModules.includes(module as View)) {
                     sessionStorage.setItem(`importedDataFor_${module}`, importedDataString);
+                    // Import-Link aus der Adresse entfernen, sonst würde "Zurück" ihn erneut importieren.
+                    window.history.replaceState(null, '', window.location.pathname + window.location.search);
                     navigateTo(module as View);
                     showNotification('Paylaşılan içerik başarıyla yüklendi!', 'success');
                 } else {
@@ -353,61 +452,64 @@ const App: React.FC = () => {
     const fetchNewInspiration = useCallback(async () => {
         setIsInspirationLoading(true);
         try {
-            if (!ai.current) {
-                throw new Error("Google Gemini API anahtarı yapılandırılmamış (VITE_API_KEY).");
-            }
             const today = new Date().toDateString();
-            const prompt = `Bugünün ilhamı için, önce belirli bir konuda (örneğin sabır, şükür, namaz, sadaka gibi) bir Kur'an ayeti seç. Bugünün tarihi ${new Date().toLocaleDateString('tr-TR')}, bu yüzden dünden farklı bir konu seçmeye çalış. Ardından, SEÇTİĞİN BU AYETTEKİ KONUYU DOĞRUDAN AÇIKLAYAN, DETAYLANDIRAN VEYA UYGULAMASINI GÖSTEREN sahih bir Hadis-i Şerif bul. Ayet ve hadis arasındaki bağlantı çok güçlü ve net olmalı. Bu ikisini tek bir JSON objesi olarak, başka hiçbir açıklama yapmadan döndür. ÖNEMLİ: Döndürülen JSON içindeki 'text' alanları (hem ayet hem de hadis için) MUTLAKA Türkçe olmalıdır. JSON objesi 'ayet' ve 'hadis' anahtarlarını içermelidir. Ayetin 'source' alanına Sure adını ve ayet numarasını yaz (örn: 'Bakara Suresi, 255. Ayet'). Hadisin 'sourceDetails' objesine ana koleksiyon (book), bölüm (chapter), hadis numarası (hadithNumber) ve MÜMKÜNSE cilt (volume) ile sayfa numarası (pageNumber) bilgilerini ekle. JSON'un şu yapıda olduğundan emin ol: { "ayet": { "type": "Ayet", "arabicText": "...", "text": "...", "source": "...", "surahNumber": 2, "ayahInSurah": 255 }, "hadis": { "type": "Hadis", "arabicText": "...", "text": "...", "source": "...", "narrator": "...", "sourceDetails": { "book": "...", "chapter": "...", "hadithNumber": "..." } } }`;
+            // Tagesindex nach Ortszeit, damit um Mitternacht gewechselt wird.
+            const now = new Date();
+            const dayIndex = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86_400_000);
+            const ayahRef = DAILY_AYAH_REFS[dayIndex % DAILY_AYAH_REFS.length];
+            const pick = DAILY_HADITH_POOL[dayIndex % DAILY_HADITH_POOL.length];
 
-            const response = await ai.current.models.generateContent({
-                model: await getGeminiModel(),
-                contents: prompt,
-                config: {
-                    temperature: 0.7,
-                }
-            });
+            const [ayah, hadith] = await Promise.all([
+                fetchVerifiedAyah(ayahRef),
+                fetchVerifiedHadith({ id: `${pick.book}:${pick.n}`, book: pick.book, hadithNumber: pick.n, gradeClass: 'unknown' }),
+            ]);
+            if (!ayah || !hadith) throw new Error('Günün içeriği yüklenemedi.');
 
-            // Clean the response text to ensure it's valid JSON
-            let jsonString = response.text.trim();
-            const jsonMatch = jsonString.match(/\{[\s\S]*\}/);
-            if (!jsonMatch) {
-                throw new Error("AI did not return a valid JSON object.");
-            }
-            jsonString = jsonMatch[0];
-
-            const data: DailyInspiration = JSON.parse(jsonString);
-
-            // Extra validation to ensure data is complete before setting state
-            if (!data || !data.ayet || !data.hadis || !data.ayet.arabicText || !data.hadis.text || !data.hadis.sourceDetails) {
-                throw new Error("Incomplete data received from AI.");
-            }
-
-            setInspiration(data);
-            localStorage.setItem('dailyInspiration', JSON.stringify({ date: today, data }));
-
-        } catch (e) {
-            console.error("Inspiration fetch error:", e);
-            setInspiration({
+            const data: DailyInspiration = {
                 ayet: {
                     type: 'Ayet',
-                    arabicText: 'ٱللَّهُ لَآ إِلَٰهَ إِلَّا هُوَ ٱلْحَىُّ ٱلْقَيُّومُ',
-                    text: 'Allah, O’ndan başka ilah yoktur; diridir, her şeyin varlığı O’na bağlı ve dayalıdır.',
-                    source: 'Bakara Suresi, 255. Ayet',
-                    surahNumber: 2,
-                    ayahInSurah: 255
+                    arabicText: ayah.arabicText,
+                    text: ayah.turkishText,
+                    source: `${ayah.surahName} Sûresi, ${ayah.ayah}. Ayet`,
+                    surahNumber: ayah.surah,
+                    ayahInSurah: ayah.ayah,
+                    url: ayah.url,
                 },
                 hadis: {
                     type: 'Hadis',
-                    arabicText: "مَنْ قَرَأَ آيَةَ الْكُرْسِيِّ دُبُرَ كُلِّ صَلَاةٍ مَكْتُوبَةٍ لَمْ يَمْنَعْهُ مِنْ دُخُولِ الْجَنَّةِ إِلَّا أَنْ يَمُوتَ",
-                    text: "Her kim farz namazın peşinden Ayete’l-Kürsi’yi okursa, onunla cennete girmesi arasında ölümden başka bir engel yoktur.",
-                    source: "Nesai, es-Sünenü’l-Kübra",
-                    narrator: "Ebu Ümame (r.a.)",
-                    sourceDetails: {
-                        book: "Nesai, es-Sünenü’l-Kübra",
-                        chapter: "Amelü’l-yevm ve’l-leyle",
-                        hadithNumber: "9848"
-                    }
-                }
+                    arabicText: hadith.arabicText,
+                    text: hadith.turkishText || hadith.englishText || '',
+                    source: `${hadith.bookName}, No: ${hadith.displayNumber}`,
+                    narrator: '',
+                    sourceDetails: { book: hadith.bookName, chapter: hadith.sectionName || '', hadithNumber: hadith.displayNumber },
+                    url: hadith.url,
+                    verifiedData: hadith,
+                },
+            };
+            setInspiration(data);
+            try { localStorage.setItem('dailyInspirationV3', JSON.stringify({ date: today, data })); } catch { /* Speicher voll */ }
+        } catch (e) {
+            console.error("Inspiration fetch error:", e);
+            // Offline-Rückfall: fester, geprüfter Inhalt (Bakara 255; Nevevî 1).
+            setInspiration({
+                ayet: {
+                    type: 'Ayet',
+                    arabicText: 'ٱللَّهُ لَآ إِلَٰهَ إِلَّا هُوَ ٱلْحَىُّ ٱلْقَيُّومُ',
+                    text: 'Allah, O\'ndan başka hiçbir ilah olmayandır. Diridir, kayyûmdur.',
+                    source: 'Bakara Sûresi, 255. Ayet (başı)',
+                    surahNumber: 2,
+                    ayahInSurah: 255,
+                    url: 'https://quran.com/2/255',
+                },
+                hadis: {
+                    type: 'Hadis',
+                    arabicText: 'إِنَّمَا الْأَعْمَالُ بِالنِّيَّاتِ، وَإِنَّمَا لِكُلِّ امْرِئٍ مَا نَوَى',
+                    text: 'Ameller ancak niyetlere göredir. Herkese ancak niyet ettiği şey vardır.',
+                    source: 'Sahîh-i Buhârî, No: 1',
+                    narrator: '',
+                    sourceDetails: { book: 'Sahîh-i Buhârî', chapter: '', hadithNumber: '1' },
+                    url: 'https://sunnah.com/bukhari:1',
+                },
             });
         } finally {
             setIsInspirationLoading(false);
@@ -433,18 +535,17 @@ const App: React.FC = () => {
         if (!inspiration || isNavigating) return;
         setIsNavigating(true);
         try {
-            const hadithResult: HadithResult = {
-                arabicText: inspiration.hadis.arabicText,
-                turkishText: inspiration.hadis.text,
-                narrator: inspiration.hadis.narrator,
-                source: inspiration.hadis.sourceDetails
-            };
-
+            const verified = inspiration.hadis.verifiedData;
+            if (!verified) {
+                if (inspiration.hadis.url) window.open(inspiration.hadis.url, '_blank', 'noopener');
+                setIsNavigating(false);
+                return;
+            }
             const historyItem = {
                 id: `daily-${new Date().toISOString().split('T')[0]}`,
                 question: `Günün Hadisi: ${inspiration.hadis.source}`,
                 customTitle: `Günün Hadisi: ${inspiration.hadis.source}`,
-                responses: [{ hadiths: [hadithResult], hasMore: false }]
+                responses: [{ verifiedHadiths: [verified], hasMore: false }]
             };
 
             sessionStorage.setItem('importedDataFor_hadith', JSON.stringify(historyItem));
@@ -607,7 +708,7 @@ const App: React.FC = () => {
             );
 
             const loadInspiration = () => {
-                const cached = localStorage.getItem('dailyInspiration');
+                const cached = localStorage.getItem('dailyInspirationV3');
                 const today = new Date().toDateString();
                 if (cached) {
                     try {
@@ -651,6 +752,9 @@ const App: React.FC = () => {
             const { page, ayahNumber } = e.detail;
             setInitialQuranPage(page);
             setHighlightAyah(ayahNumber);
+            if (viewFromHash(window.location.hash) !== 'quran') {
+                window.history.pushState({ dmDepth: historyDepth() + 1 }, '', '#/kuran');
+            }
             setCurrentView('quran');
         };
         window.addEventListener('navigateToQuran', handleNavigateToQuran);
@@ -678,7 +782,14 @@ const App: React.FC = () => {
         }
     };
 
-    const goHome = () => {
+    function goHome() {
+        // Wenn wir per App-Navigation hierher kamen: im Verlauf zurückgehen,
+        // damit Zurück-Geste und Anasayfa-Knopf dasselbe Ergebnis haben.
+        const depth = historyDepth();
+        if (depth > 0) { window.history.go(-depth); return; }
+        if (window.location.hash && !window.location.hash.startsWith('#/?')) {
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        }
         setCurrentView('home');
         setIsNavigating(false);
         setInitialQuranPage(null);
@@ -717,7 +828,7 @@ const App: React.FC = () => {
                 'quranBookmarks',
                 'peygamberlerLastProphet',
                 'peygamberlerHistory',
-                'dailyInspiration',
+                'dailyInspirationV3',
             ];
 
             keysToBackup.forEach(key => {
@@ -973,7 +1084,7 @@ const App: React.FC = () => {
         content = <IlmiArastirma onGoHome={goHome} />;
     } else {
         content = (
-            <div className="min-h-[100dvh] bg-gray-100 dark:bg-gray-900 text-gray-800 dark:text-gray-200">
+            <div className="min-h-[100dvh] pb-nav bg-gray-100 dark:bg-gray-900 text-gray-800 dark:text-gray-200">
                 {notification && (<div className={`fixed top-5 right-5 p-4 rounded-lg shadow-lg text-white z-[100] animate-fade-in ${notification.type === 'success' ? 'bg-teal-500' : 'bg-red-500'}`}>{notification.message}</div>)}
 
                 <div className="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 space-y-8">
@@ -1017,20 +1128,19 @@ const App: React.FC = () => {
                                         <hr className="my-4 border-gray-200 dark:border-gray-700" />
 
                                         <div onClick={handleHadisClick} className="cursor-pointer group">
-                                            <h2 className="text-lg font-bold text-teal-600 dark:text-teal-400 mb-2 group-hover:text-teal-500">İlgili Hadis-i Şerif</h2>
+                                            <h2 className="text-lg font-bold text-teal-600 dark:text-teal-400 mb-2 group-hover:text-teal-500">Günün Hadisi</h2>
                                             {inspiration.hadis.arabicText && (
-                                                <p dir="rtl" className="font-amiri text-xl text-right mb-3 text-gray-800 dark:text-gray-200">{inspiration.hadis.arabicText}</p>
+                                                <p dir="rtl" lang="ar" className="font-amiri text-xl text-right mb-3 text-gray-800 dark:text-gray-200 line-clamp-3">{inspiration.hadis.arabicText}</p>
                                             )}
                                             <blockquote className="italic text-gray-600 dark:text-gray-300">"{inspiration.hadis.text}"</blockquote>
                                             <p className="text-right text-sm font-semibold text-gray-500 dark:text-gray-400 mt-2">
-                                                - {[
-                                                    inspiration.hadis.sourceDetails.book,
-                                                    inspiration.hadis.sourceDetails.chapter,
-                                                    inspiration.hadis.sourceDetails.volume ? `Cilt: ${inspiration.hadis.sourceDetails.volume}` : null,
-                                                    inspiration.hadis.sourceDetails.hadithNumber ? `No: ${inspiration.hadis.sourceDetails.hadithNumber}` : null,
-                                                    inspiration.hadis.sourceDetails.pageNumber ? `Sayfa: ${inspiration.hadis.sourceDetails.pageNumber}` : null,
-                                                ].filter(Boolean).join(', ')}
+                                                - {inspiration.hadis.source}
                                             </p>
+                                            {inspiration.hadis.url && (
+                                                <p className="text-right mt-1">
+                                                    <a href={inspiration.hadis.url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} className="inline-flex items-center min-h-11 text-sm font-semibold text-teal-700 dark:text-teal-400 hover:underline">Kaynakta aç ↗</a>
+                                                </p>
+                                            )}
                                         </div>
 
                                     </div>
@@ -1126,18 +1236,23 @@ const App: React.FC = () => {
 
                     <div className="mt-8 flex w-full flex-col items-center space-y-4 px-4 md:flex-row md:justify-center md:space-x-8 md:space-y-0">
                         <div className="flex space-x-4 md:order-2">
-                            <button onClick={toggleTheme} title="Temayı Değiştir" className="p-3 bg-transparent text-gray-600 dark:text-gray-400 font-semibold rounded-full border-2 border-gray-400 dark:border-gray-500 hover:bg-gray-400 hover:text-white dark:hover:bg-gray-500 dark:hover:text-gray-900 transition-colors duration-300">
+                            <button onClick={toggleTheme} title="Temayı Değiştir" aria-label="Temayı değiştir" className="p-3 bg-transparent text-gray-600 dark:text-gray-400 font-semibold rounded-full border-2 border-gray-400 dark:border-gray-500 hover:bg-gray-400 hover:text-white dark:hover:bg-gray-500 dark:hover:text-gray-900 transition-colors duration-300">
                                 {theme === 'light' ? <MoonIcon className="w-6 h-6" /> : <SunIcon className="w-6 h-6" />}
                             </button>
-                            <button onClick={() => setReciteModalOpen(true)} title="Ayet Bul" className="p-3 bg-transparent text-gray-600 dark:text-gray-400 font-semibold rounded-full border-2 border-gray-400 dark:border-gray-500 hover:bg-gray-400 hover:text-white dark:hover:bg-gray-500 dark:hover:text-gray-900 transition-colors duration-300">
+                            <button onClick={() => setReciteModalOpen(true)} title="Sesle ayet bul" aria-label="Sesle ayet bul" className="p-3 bg-transparent text-gray-600 dark:text-gray-400 font-semibold rounded-full border-2 border-gray-400 dark:border-gray-500 hover:bg-gray-400 hover:text-white dark:hover:bg-gray-500 dark:hover:text-gray-900 transition-colors duration-300">
                                 <MicIcon className="w-6 h-6" />
                             </button>
-                            <button onClick={toggleFullScreen} title={isFullScreen ? "Tam Ekrandan Çık" : "Tam Ekran"} className="p-3 bg-transparent text-gray-600 dark:text-gray-400 font-semibold rounded-full border-2 border-gray-400 dark:border-gray-500 hover:bg-gray-400 hover:text-white dark:hover:bg-gray-500 dark:hover:text-gray-900 transition-colors duration-300">
+                            {canFullScreen && <button onClick={toggleFullScreen} title={isFullScreen ? "Tam Ekrandan Çık" : "Tam Ekran"} aria-label={isFullScreen ? "Tam ekrandan çık" : "Tam ekran"} className="p-3 bg-transparent text-gray-600 dark:text-gray-400 font-semibold rounded-full border-2 border-gray-400 dark:border-gray-500 hover:bg-gray-400 hover:text-white dark:hover:bg-gray-500 dark:hover:text-gray-900 transition-colors duration-300">
                                 {isFullScreen ? <FullscreenExitIcon className="w-6 h-6" /> : <FullscreenEnterIcon className="w-6 h-6" />}
-                            </button>
+                            </button>}
                         </div>
 
                         <div className="flex w-full max-w-sm flex-col items-stretch space-y-4 md:order-1 md:w-auto md:flex-row md:space-y-0 md:space-x-4">
+                            {installPrompt && (
+                                <button onClick={handleInstall} className="px-6 py-3 bg-teal-600 text-white font-semibold rounded-lg hover:bg-teal-700 transition-colors duration-300">
+                                    📲 Uygulamayı Yükle
+                                </button>
+                            )}
                             <button onClick={() => setInfoModalOpen(true)} className="px-6 py-3 bg-transparent text-teal-600 dark:text-teal-400 font-semibold rounded-lg border-2 border-teal-600 dark:border-teal-400 hover:bg-teal-600 hover:text-white dark:hover:bg-teal-400 dark:hover:text-gray-900 transition-colors duration-300">
                                 Uygulamayı Tanı
                             </button>
@@ -1148,7 +1263,7 @@ const App: React.FC = () => {
                     </div>
 
                     <footer className="mt-12 text-center text-gray-500 dark:text-gray-400 text-sm">
-                        <p>&copy; 2025 - Timur Kalaycı. Hayır dualarınızı beklerim. Rabbim bu Site vesilesiyle ilminizi artırsın.</p>
+                        <p>&copy; {new Date().getFullYear()} - Timur Kalaycı. Hayır dualarınızı beklerim. Rabbim bu Site vesilesiyle ilminizi artırsın.</p>
                     </footer>
                 </div>
 
@@ -1508,7 +1623,12 @@ const App: React.FC = () => {
 
     return (
         <LugatContextProvider>
-            {content}
+            <ChunkErrorBoundary>
+            <Suspense fallback={<div className="min-h-[100dvh] flex items-center justify-center bg-gray-100 dark:bg-gray-900" role="status" aria-label="Yükleniyor"><Spinner /></div>}>
+                {content}
+            </Suspense>
+            <BottomNav current={currentView} onSelect={switchTab} />
+            </ChunkErrorBoundary>
         </LugatContextProvider>
     );
 };

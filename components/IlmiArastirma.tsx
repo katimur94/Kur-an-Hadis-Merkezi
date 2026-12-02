@@ -1,22 +1,33 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Type } from "@google/genai";
+import { Type } from '../services/schemaType';
+import { verifyAyahItems, findHadithItems, tidyGeneratedObject } from '../services/verifyReport';
+import { parseJsonLoose } from '../services/verifiedSearch';
 import { getGeminiClient, getGeminiModel } from '../services/geminiClient';
-import jsPDF from "jspdf";
 import * as htmlToImage from 'html-to-image';
 import * as pako from 'pako';
 import Spinner from './Spinner';
 import { HighlightableText } from './Lugat';
+import { VerifiedBadge, LegacyWarning } from './EvidenceCards';
 import type { ArastirmaRaporu, IlmiArastirmaHistoryItem as HistoryItem } from '../types';
-import { amiriFont } from './AmiriFont.js';
+import { ensureFont } from '../services/fontLoader';
 
 
 // --- ICONS ---
 const HomeIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="m2.25 12 8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h7.5" /></svg>);
 const SendIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className={className || "w-5 h-5"}><path d="M3.105 2.289a.75.75 0 0 0-.826.95l1.414 4.949a.75.75 0 0 0 .596.596l4.95 1.414a.75.75 0 0 0 .949-.826L10.11 3.105a.75.75 0 0 0-.826-.95L3.105 2.289Z" /><path d="M3.105 2.289a.75.75 0 0 0-.826.95l1.414 4.949a.75.75 0 0 0 .596.596l4.95 1.414a.75.75 0 0 0 .949-.826L10.11 3.105a.75.75 0 0 0-.826-.95L3.105 2.289Z" clipRule="evenodd" /></svg>);
-const CopyIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 0 1-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 0 0 1 1.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 0 0 0-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 0 1-1.125-1.125v-9.25m9.375 0-9.375 0" /></svg>);
+const CopyIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 0 1-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 0 1 1.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 9.06 0 0 0-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 0 1-1.125-1.125v-9.25m9.375 0-9.375 0" /></svg>);
 const CheckIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5" /></svg>);
 const DownloadIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>);
 const FileIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" /></svg>);
+/** Lädt eine Schriftdatei (TTF) und gibt sie als Base64 zurück, wie jsPDF sie braucht. */
+const loadFontBase64 = async (url: string): Promise<string> => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`Font ${url}: HTTP ${res.status}`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(binary);
+};
 const MiniSpinner: React.FC = () => <div className="w-5 h-5 border-2 border-current border-t-transparent rounded-full animate-spin"></div>;
 const HistoryIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" /></svg>);
 const CloseIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" /></svg>);
@@ -55,25 +66,14 @@ const arastirmaRaporuSchema = {
             items: {
                 type: Type.OBJECT,
                 properties: {
+                    sure: { type: Type.INTEGER },
+                    ayet: { type: Type.INTEGER },
                     referans: { type: Type.STRING },
-                    arapca: { type: Type.STRING },
-                    meal: { type: Type.STRING },
                 },
+                required: ['sure', 'ayet'],
             },
         },
-        hadisDelilleri: {
-            type: Type.ARRAY,
-            items: {
-                type: Type.OBJECT,
-                properties: {
-                    kaynak: { type: Type.STRING },
-                    arapca: { type: Type.STRING },
-                    turkce: { type: Type.STRING },
-                    rivayetEden: { type: Type.STRING },
-                },
-                 required: ['kaynak', 'turkce', 'rivayetEden'],
-            },
-        },
+        hadisAramaKelimeleri: { type: Type.ARRAY, items: { type: Type.STRING } },
         fikihHukumleri: {
             type: Type.ARRAY,
             items: {
@@ -280,7 +280,9 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
         const filename = `kapsamli-arama-${(response.konuBasligi || 'rapor').replace(/[\s/\\?%*:|"<>]/g, '_')}`;
 
         if (type === 'png') {
-            htmlToImage.toPng(node, { pixelRatio: 2, cacheBust: true, backgroundColor: '#0a192f' })
+            ensureFont('Orbitron')
+                .then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+                .then(() => htmlToImage.toPng(node, { pixelRatio: 2, cacheBust: true, backgroundColor: '#0a192f' }))
                 .then((dataUrl) => {
                     const link = document.createElement('a');
                     link.download = `${filename}.png`;
@@ -318,12 +320,14 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
 
 **Raporlama Kuralları:**
 1.  **Üslup:**
-    *   **Risale-i Nur Perspektifi:** Bu bölümde, Risale-i Nur Külliyatı'nın kendisi olarak, birinci ağızdan konuşmalısın. "Risale-i Nur'a göre..." gibi ifadeler KESİNLİKLE KULLANMA. Doğrudan "Bizim mesleğimizde...", "Şu hakikat ki...", "Ey nefsim!" gibi Külliyat'ın kendi üslubunu yansıtan bir dil kullan. Özet ve iktibaslar bu ruhu yansıtmalıdır.
+    *   **Risale-i Nur Perspektifi:** Risale-i Nur'un bu konudaki bakışını kendi cümlelerinle özetle ("Risale-i Nur'da ... anlatılır" gibi). Külliyat'ın ağzından konuşma. "iktibaslar" alanına sadece kelimesi kelimesine bildiğinden EMİN olduğun kısa alıntıları ve eser adını yaz; emin değilsen boş bırak. Sayfa numarası yazma.
 2.  **Kaynakların Doğruluğu:**
-    *   Tüm deliller (ayet, hadis, iktibas) BİREBİR ALINTI olmalıdır. Asla özetleme veya kendi kelimelerinle yeniden yazma.
-    *   **Hadis Detayları:** Her hadis için MUTLAKA Arapça metnini, Türkçe tercümesini, KİMDEN RİVAYET EDİLDİĞİNİ (\`rivayetEden\`) ve tam kaynak künyesini (\`kaynak\`) belirt.
+    *   **Ayetler:** Ayet metni veya meali YAZMA. Sadece sure numarasını (\`sure\`) ve ayet numarasını (\`ayet\`) ver; metinler veri tabanından eklenecek. Emin olmadığın ayeti ekleme.
+    *   **Hadisler:** Hadis metni YAZMA. Bunun yerine \`hadisAramaKelimeleri\` alanına bir hadis veri tabanında arama için 6-10 kelime yaz (İngilizce ve Türkçe karışık, örn: "patience", "sabır", "trial", "musibet"). Hadisler gerçek veri tabanından bulunacak.
+    *   Fıkıh hükümlerinde kaynak olarak sadece eserin adını yaz; cilt veya sayfa numarası yazma.
 3.  **Kapsamlılık:**
     *   Her bir bölümü (Kur'an, Hadis, Fıkıh, Risale) konuyla ilgili en alakalı ve güçlü delillerle doldur. Yüzeysel kalma.
+    *   Her metin alanı en fazla 150 kelime olsun. Aynı cümleyi veya düşünceyi tekrar etme; söyleyeceğin bitince alanı kapat.
     *   Fıkıh bölümünde Dört Mezhebin görüşlerini delilleriyle birlikte sunmaya çalış.
 4.  **Yapı:**
     *   Cevabını, sağlanan JSON şemasına harfiyen uyarak oluştur. Eğer bir bölüm için bilgi bulamazsan, o bölümü boş bırak (boş dizi \`[]\` veya obje \`{}\`) ama anahtarı asla silme.`;
@@ -338,10 +342,19 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
                 config: {
                     systemInstruction,
                     responseMimeType: "application/json",
-                    responseSchema: arastirmaRaporuSchema
+                    responseSchema: arastirmaRaporuSchema,
+                    maxOutputTokens: 8192,
+                    temperature: 0.4,
                 }
             });
-            const data: ArastirmaRaporu = JSON.parse(response.text.trim());
+            // Wiederholungsschleifen der KI abschneiden (z. B. 40 Mal "Sabır, …").
+            const raw: ArastirmaRaporu = tidyGeneratedObject(parseJsonLoose<ArastirmaRaporu>(response.text));
+            // Belege prüfen: Ayet-Texte aus der Kur'an-Datenbank, Hadise aus der Hadis-Datenbank.
+            const [kuranDelilleri, hadisDelilleri] = await Promise.all([
+                verifyAyahItems(raw.kuranDelilleri, 6).catch(() => []),
+                findHadithItems(query, raw.hadisAramaKelimeleri, 4).catch(() => []),
+            ]);
+            const data: ArastirmaRaporu = { ...raw, kuranDelilleri, hadisDelilleri, dogrulandi: true };
             const newAiMessage: Message = { role: 'model', content: data };
             setMessages(prev => [...prev, newAiMessage]);
             
@@ -350,6 +363,7 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
             setActiveHistoryId(newHistoryItem.id);
 
         } catch (err) {
+            console.error('Ilmi arastirma error:', err);
             setError("Araştırma yapılırken bir hata oluştu. Lütfen daha spesifik bir soruyla tekrar deneyin.");
         } finally {
             setIsLoading(false);
@@ -381,10 +395,18 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
     };
     
     const generatePdf = async (rapor: ArastirmaRaporu) => {
+        // PDF-Bibliothek und Schrift erst laden, wenn wirklich ein PDF erstellt wird.
+        const [{ jsPDF }, regular, bold] = await Promise.all([
+            import('jspdf'),
+            loadFontBase64('/fonts/Amiri-Regular.ttf'),
+            loadFontBase64('/fonts/Amiri-Bold.ttf'),
+        ]);
         const doc = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
-    
-        doc.addFileToVFS('Amiri-Regular.ttf', amiriFont);
+
+        doc.addFileToVFS('Amiri-Regular.ttf', regular);
         doc.addFont('Amiri-Regular.ttf', 'Amiri', 'normal');
+        doc.addFileToVFS('Amiri-Bold.ttf', bold);
+        doc.addFont('Amiri-Bold.ttf', 'Amiri', 'bold');
     
         const MARGIN = 15;
         const PAGE_WIDTH = doc.internal.pageSize.getWidth();
@@ -400,7 +422,7 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
         };
     
         const renderTitle = (text: string) => {
-            doc.setFont('Amiri', 'normal');
+            doc.setFont('Amiri', 'bold');
             doc.setFontSize(22);
             doc.setTextColor(34, 197, 94);
             const lines = doc.splitTextToSize(text, CONTENT_WIDTH);
@@ -411,7 +433,7 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
     
         const renderSubheader = (text: string) => {
             checkPageBreak(12);
-            doc.setFont('Amiri', 'normal');
+            doc.setFont('Amiri', 'bold');
             doc.setFontSize(16);
             doc.setTextColor(23, 37, 84);
             doc.text(text, MARGIN, y);
@@ -431,7 +453,10 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
             y += lines.length * 5 + 4;
         };
     
-        const renderArabicText = (text: string) => {
+        const renderArabicText = (rawText: string) => {
+            // jsPDF verbindet arabische Buchstaben falsch, sobald Harekeler (Vokalzeichen) dazwischen
+            // stehen. Ohne sie ist die Schrift sauber; mit vollen Harekeler gibt es den PNG-Export.
+            const text = rawText.replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g, '').replace(/\u0671/g, 'ا').replace(/\s{2,}/g, ' ').trim();
             doc.setFont('Amiri', 'normal');
             doc.setFontSize(14);
             doc.setTextColor(0, 0, 0);
@@ -458,6 +483,11 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
             renderBodyText(rapor.girisOzeti);
         }
     
+        if (rapor.adimAdimAnlatim?.length) {
+            renderSubheader("Adım Adım Uygulama");
+            rapor.adimAdimAnlatim.forEach((item, i) => renderBodyText(`${i + 1}. ${item.adim}: ${item.aciklama}`));
+        }
+
         if (rapor.kuranDelilleri?.length) {
             renderSubheader("Kur'an'dan Deliller");
             rapor.kuranDelilleri?.forEach(item => {
@@ -476,12 +506,29 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
             });
         }
 
+        if (rapor.fikihHukumleri?.length) {
+            renderSubheader("Fıkıh Hükümleri (Mezheplere Göre)");
+            rapor.fikihHukumleri.forEach(item => {
+                renderBodyText(`${item.mezhep}: ${item.hukum}`);
+                if (item.kaynak) renderSourceText(item.kaynak);
+            });
+        }
+
         if (rapor.risaleINurPerspektifi) {
             renderSubheader("Risale-i Nur Perspektifi");
             if(rapor.risaleINurPerspektifi.ozet) renderBodyText(rapor.risaleINurPerspektifi.ozet, true);
             rapor.risaleINurPerspektifi.iktibaslar?.forEach(item => {
                 renderBodyText(`"${item.metin}"`);
                 renderSourceText(item.kaynak);
+            });
+        }
+
+        if (rapor.ilgiliDualar?.length) {
+            renderSubheader("İlgili Dualar");
+            rapor.ilgiliDualar.forEach(item => {
+                if (item.arapca) renderArabicText(item.arapca);
+                if (item.okunus) renderBodyText(`Okunuşu: ${item.okunus}`, true);
+                renderBodyText(`Anlamı: ${item.anlam}`);
             });
         }
 
@@ -533,8 +580,8 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
     };
 
     return (
-        <div className="flex h-dvh bg-gray-100 dark:bg-gray-900 relative overflow-hidden">
-            {notification && (<div className={`fixed bottom-5 right-5 p-4 rounded-lg shadow-lg text-white z-50 animate-fade-in ${notification.type === 'success' ? 'bg-teal-500' : 'bg-red-500'}`}>{notification.message}</div>)}
+        <div className="flex h-app bg-gray-100 dark:bg-gray-900 relative overflow-hidden">
+            {notification && (<div className={`fixed bottom-5 right-5 above-nav p-4 rounded-lg shadow-lg text-white z-50 animate-fade-in ${notification.type === 'success' ? 'bg-teal-500' : 'bg-red-500'}`}>{notification.message}</div>)}
             {presentationData && (
                 <div className="absolute -left-[9999px] top-0 w-[1080px]">
                     <div ref={presentationRef}>
@@ -544,14 +591,14 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
             )}
             
             <aside className={`absolute top-0 left-0 h-full bg-white dark:bg-gray-800 shadow-lg transition-transform duration-300 ease-in-out z-30 flex flex-col ${isHistoryOpen ? 'translate-x-0' : '-translate-x-full'}`} style={{ width: '320px' }}>
-                <div className="p-4 border-b dark:border-gray-700 flex justify-between items-center"><h2 className="font-bold text-lg">Geçmiş Aramalar</h2><button onClick={() => setIsHistoryOpen(false)} className="p-1 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700"><CloseIcon /></button></div>
+                <div className="p-4 border-b dark:border-gray-700 flex justify-between items-center"><h2 className="font-bold text-lg">Geçmiş Aramalar</h2><button onClick={() => setIsHistoryOpen(false)} aria-label="Geçmişi kapat" className="p-1 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700"><CloseIcon /></button></div>
                 {history.length > 0 ? (<ul className="flex-1 overflow-y-auto p-2 space-y-1">{history.map(item => (<li key={item.id} className={`rounded-md group relative ${activeHistoryId === item.id ? 'bg-teal-100 dark:bg-teal-900' : 'hover:bg-gray-100 dark:hover:bg-gray-700'}`}>{editingHistoryId === item.id ? (<div className="p-2.5"><input type="text" value={editingTitle} onChange={(e) => setEditingTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleSaveHistoryTitle(item.id)} className="w-full text-sm p-1 border rounded dark:bg-gray-800 dark:border-gray-600" autoFocus /><div className="flex justify-end space-x-2 mt-2"><button onClick={() => setEditingHistoryId(null)} className="text-xs px-2 py-1">İptal</button><button onClick={() => handleSaveHistoryTitle(item.id)} className="text-xs px-2 py-1 bg-teal-600 text-white rounded">Kaydet</button></div></div>) : (<div className="flex items-center justify-between"><button onClick={() => handleHistoryItemClick(item)} className="flex-1 text-left p-2.5 text-sm truncate" title={item.customTitle || item.question}>{item.customTitle || item.question}</button><div className="flex items-center space-x-1 pr-2 opacity-0 group-hover:opacity-100 transition-opacity"><button onClick={(e) => handleEditHistoryItem(e, item)} title="Yeniden Adlandır" className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-600"><EditIcon className="w-4 h-4 text-gray-500" /></button><button onClick={(e) => handleShareHistoryItem(e, item)} title="Paylaş" className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-600" disabled={sharingId === item.id}>{sharingId === item.id ? <MiniSpinner /> : <ShareIcon className="w-4 h-4 text-gray-500" />}</button><button onClick={(e) => handleDeleteHistoryItem(e, item.id)} title="Sil" className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-600"><TrashIcon className="w-4 h-4 text-red-500" /></button></div></div>)}</li>))}</ul>) : (<div className="flex-1 flex items-center justify-center text-center p-4 text-gray-500"><p>Henüz arama geçmişiniz yok.</p></div>)}
                 <div className="p-3 border-t dark:border-gray-700">{history.length > 0 && (<button onClick={handleClearHistory} className="w-full flex items-center justify-center space-x-2 px-4 py-2 rounded-md text-sm font-medium bg-red-600 text-white shadow-sm hover:bg-red-700"><TrashIcon className="w-4 h-4" /><span>Tüm Geçmişi Temizle</span></button>)}</div>
             </aside>
 
-            <div className="flex flex-col flex-1 h-dvh">
+            <div className="flex flex-col flex-1 h-app">
                 <header className="flex-shrink-0 bg-white dark:bg-gray-800 shadow-md p-4 flex justify-between items-center z-20">
-                    <div className="flex items-center space-x-2"><button onClick={() => setIsHistoryOpen(true)} className="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700"><HistoryIcon className="w-5 h-5" /></button><div><h1 className="text-2xl font-bold text-gray-800 dark:text-gray-200">Kapsamlı Arama</h1><p className="text-sm text-gray-500 dark:text-gray-400">Tüm kaynaklardan derinlemesine cevaplar.</p></div></div>
+                    <div className="flex items-center space-x-2"><button onClick={() => setIsHistoryOpen(true)} aria-label="Geçmişi aç" title="Geçmiş" className="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700"><HistoryIcon className="w-5 h-5" /></button><div><h1 className="text-2xl font-bold text-gray-800 dark:text-gray-200">Kapsamlı Arama</h1><p className="text-sm text-gray-500 dark:text-gray-400">Tüm kaynaklardan derinlemesine cevaplar.</p></div></div>
                     <button onClick={onGoHome} className="flex items-center space-x-2 px-4 py-2 rounded-md text-sm font-medium bg-white dark:bg-gray-700 shadow-sm hover:bg-gray-100 dark:hover:bg-gray-600"><HomeIcon className="w-5 h-5" /><span>Anasayfa</span></button>
                 </header>
 
@@ -567,7 +614,8 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
                                     <button onClick={() => handleExport(index, 'pdf')} disabled={!!exportingState} className="flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-gray-200 dark:bg-gray-700 rounded-md hover:bg-gray-300 dark:hover:bg-gray-600 disabled:opacity-50">{exportingState?.index === index && exportingState.type === 'pdf' ? <MiniSpinner /> : <FileIcon className="w-5 h-5" />} PDF İndir</button>
                                 </div>
                                 <div ref={el => { raporRefs.current[index] = el; }} className="p-4 sm:p-8 bg-white dark:bg-gray-800 rounded-lg shadow-lg">
-                                    <h1 className="text-4xl font-bold text-center mb-8 text-teal-600 dark:text-teal-400">{msg.content.konuBasligi}</h1>
+                                    <h1 className="text-2xl sm:text-4xl font-bold text-center mb-8 text-teal-600 dark:text-teal-400">{msg.content.konuBasligi}</h1>
+                                    {!msg.content.dogrulandi && <div className="mb-6"><LegacyWarning /></div>}
                                     {msg.content.girisOzeti && (
                                         <section className="mb-8 p-6 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
                                             <h2 className="text-2xl font-semibold mb-4 border-b-2 border-teal-500 pb-2">Özet</h2>
@@ -575,11 +623,11 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
                                         </section>
                                     )}
                                     {msg.content.adimAdimAnlatim?.length > 0 && <section className="mb-8"><h2 className="text-2xl font-semibold mb-4 border-b-2 border-teal-500 pb-2">Adım Adım Uygulama</h2><ol className="list-decimal list-inside space-y-4">{msg.content.adimAdimAnlatim?.map((item, i) => (<li key={i} className="text-lg"><strong className="font-semibold">{item.adim}:</strong> <HighlightableText>{item.aciklama}</HighlightableText></li>))}</ol></section>}
-                                    {msg.content.kuranDelilleri?.length > 0 && <section className="mb-8"><h2 className="text-2xl font-semibold mb-4 border-b-2 border-teal-500 pb-2">Kur'an'dan Deliller</h2>{msg.content.kuranDelilleri?.map((item, i) => (<div key={i} className="p-4 mb-4 border-r-4 border-green-500 bg-green-50 dark:bg-gray-700/50 rounded-r-lg"><p dir="rtl" className="font-amiri text-2xl text-right mb-2">{item.arapca}</p><p className="italic">"<HighlightableText>{item.meal}</HighlightableText>"</p><p className="text-right text-sm font-semibold mt-2">{item.referans}</p></div>))}</section>}
-                                    {msg.content.hadisDelilleri?.length > 0 && <section className="mb-8"><h2 className="text-2xl font-semibold mb-4 border-b-2 border-teal-500 pb-2">Hadis-i Şeriflerden Deliller</h2>{msg.content.hadisDelilleri?.map((item, i) => (<div key={i} className="p-4 mb-4 border-r-4 border-blue-500 bg-blue-50 dark:bg-gray-700/50 rounded-r-lg">{item.arapca && <p dir="rtl" className="font-amiri text-xl text-right mb-2">{item.arapca}</p>}{item.rivayetEden && <p className="font-semibold text-sm text-gray-600 dark:text-gray-400 mb-2">{item.rivayetEden} rivayet ediyor:</p>}<p className="italic">"<HighlightableText>{item.turkce}</HighlightableText>"</p><p className="text-right text-sm font-semibold mt-2">{item.kaynak}</p></div>))}</section>}
+                                    {msg.content.kuranDelilleri?.length > 0 && <section className="mb-8"><h2 className="text-2xl font-semibold mb-4 border-b-2 border-teal-500 pb-2">Kur'an'dan Deliller</h2>{msg.content.kuranDelilleri?.map((item, i) => (<div key={i} className="p-4 mb-4 border-r-4 border-green-500 bg-green-50 dark:bg-gray-700/50 rounded-r-lg">{item.dogrulandi && <div className="mb-2"><VerifiedBadge label="Kur'an veri tabanından" /></div>}<p dir="rtl" lang="ar" className="font-amiri text-2xl text-right mb-2 leading-loose">{item.arapca}</p><p className="italic">"<HighlightableText>{item.meal}</HighlightableText>"</p><p className="text-right text-sm font-semibold mt-2">{item.referans}{item.dogrulandi && <span className="block text-xs font-normal opacity-70">Meal: Diyanet İşleri Başkanlığı</span>}</p>{item.url && <p className="text-right"><a href={item.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-11 text-sm font-semibold text-teal-700 dark:text-teal-400 hover:underline">quran.com'da aç ↗</a></p>}</div>))}</section>}
+                                    {msg.content.hadisDelilleri?.length > 0 && <section className="mb-8"><h2 className="text-2xl font-semibold mb-4 border-b-2 border-teal-500 pb-2">Hadis-i Şeriflerden Deliller</h2>{msg.content.hadisDelilleri?.map((item, i) => (<div key={i} className="p-4 mb-4 border-r-4 border-blue-500 bg-blue-50 dark:bg-gray-700/50 rounded-r-lg">{item.dogrulandi && <div className="mb-2 flex flex-wrap gap-2"><VerifiedBadge />{item.derece && <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-gray-100 dark:bg-gray-700">{item.derece}</span>}</div>}{item.rivayetEden && <p className="font-semibold text-sm text-gray-600 dark:text-gray-400 mb-2">{item.rivayetEden} rivayet ediyor:</p>}<p className="leading-relaxed">"<HighlightableText>{item.turkce}</HighlightableText>"</p>{item.arapca && <p dir="rtl" lang="ar" className="font-amiri text-xl text-right mt-3 leading-loose line-clamp-4">{item.arapca}</p>}<p className="text-right text-sm font-semibold mt-2">{item.kaynak}</p>{item.url && <p className="text-right"><a href={item.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-11 text-sm font-semibold text-teal-700 dark:text-teal-400 hover:underline">Kaynakta aç ↗</a></p>}</div>))}</section>}
                                     {msg.content.fikihHukumleri?.length > 0 && <section className="mb-8"><h2 className="text-2xl font-semibold mb-4 border-b-2 border-teal-500 pb-2">Fıkıh Hükümleri (Mezheplere Göre)</h2><div className="grid md:grid-cols-2 gap-4">{msg.content.fikihHukumleri?.map((item, i) => (<div key={i} className="p-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg"><h3 className="font-bold text-lg text-teal-600 dark:text-teal-400">{item.mezhep}</h3><p className="mt-2"><HighlightableText>{item.hukum}</HighlightableText></p><p className="text-right text-xs font-mono text-gray-500 dark:text-gray-400 mt-2">Kaynak: {item.kaynak}</p></div>))}</div></section>}
-                                    {msg.content.risaleINurPerspektifi && (msg.content.risaleINurPerspektifi.ozet || msg.content.risaleINurPerspektifi.iktibaslar?.length > 0) && <section className="mb-8"><h2 className="text-2xl font-semibold mb-4 border-b-2 border-teal-500 pb-2">Risale-i Nur Perspektifi</h2>{msg.content.risaleINurPerspektifi.ozet && <p className="italic mb-4"><HighlightableText>{msg.content.risaleINurPerspektifi.ozet}</HighlightableText></p>}{msg.content.risaleINurPerspektifi.iktibaslar?.map((item, i) => (<div key={i} className="p-4 border-r-4 border-purple-500 bg-purple-50 dark:bg-gray-700/50 rounded-r-lg mt-2"><p className="leading-relaxed">"<HighlightableText>{item.metin}</HighlightableText>"</p><p className="text-right text-sm font-semibold mt-2">{item.kaynak}</p></div>))}</section>}
-                                    {msg.content.ilgiliDualar?.length > 0 && <section><h2 className="text-2xl font-semibold mb-4 border-b-2 border-teal-500 pb-2">İlgili Dualar</h2>{msg.content.ilgiliDualar?.map((item, i) => (<div key={i} className="p-4 mb-4 border-r-4 border-amber-500 bg-amber-50 dark:bg-gray-700/50 rounded-r-lg"><p dir="rtl" className="font-amiri text-2xl text-right mb-2">{item.arapca}</p><p className="italic text-sm text-gray-500 dark:text-gray-400 text-right mb-2">{item.okunus}</p><p className="italic">"<HighlightableText>{item.anlam}</HighlightableText>"</p><p className="text-right text-sm font-semibold mt-2">{item.kaynak}</p></div>))}</section>}
+                                    {msg.content.risaleINurPerspektifi && (msg.content.risaleINurPerspektifi.ozet || msg.content.risaleINurPerspektifi.iktibaslar?.length > 0) && <section className="mb-8"><h2 className="text-2xl font-semibold mb-1 border-b-2 border-teal-500 pb-2">Risale-i Nur Perspektifi</h2><p className="text-xs text-gray-500 dark:text-gray-400 mb-3">Yapay zekâ özeti; alıntılar doğrulanmamıştır. <a className="underline" href={`https://www.google.com/search?q=${encodeURIComponent('site:erisale.com ' + (msg.content.konuBasligi || ''))}`} target="_blank" rel="noopener noreferrer">erisale.com'da ara ↗</a></p>{msg.content.risaleINurPerspektifi.ozet && <p className="italic mb-4"><HighlightableText>{msg.content.risaleINurPerspektifi.ozet}</HighlightableText></p>}{msg.content.risaleINurPerspektifi.iktibaslar?.map((item, i) => (<div key={i} className="p-4 border-r-4 border-purple-500 bg-purple-50 dark:bg-gray-700/50 rounded-r-lg mt-2"><p className="leading-relaxed">"<HighlightableText>{item.metin}</HighlightableText>"</p><p className="text-right text-sm font-semibold mt-2">{item.kaynak}</p></div>))}</section>}
+                                    {msg.content.ilgiliDualar?.length > 0 && <section><h2 className="text-2xl font-semibold mb-1 border-b-2 border-teal-500 pb-2">İlgili Dualar</h2><p className="text-xs text-gray-500 dark:text-gray-400 mb-3">Dua metinleri yapay zekâ tarafından yazılmıştır; okumadan önce kaynağından kontrol edin.</p>{msg.content.ilgiliDualar?.map((item, i) => (<div key={i} className="p-4 mb-4 border-r-4 border-amber-500 bg-amber-50 dark:bg-gray-700/50 rounded-r-lg"><p dir="rtl" className="font-amiri text-2xl text-right mb-2">{item.arapca}</p><p className="italic text-sm text-gray-500 dark:text-gray-400 text-right mb-2">{item.okunus}</p><p className="italic">"<HighlightableText>{item.anlam}</HighlightableText>"</p><p className="text-right text-sm font-semibold mt-2">{item.kaynak}</p></div>))}</section>}
                                 </div>
                             </div>)}
                         </div>

@@ -1,6 +1,6 @@
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Type } from "@google/genai";
+import { Type } from "../services/schemaType";
 import { getGeminiClient, getGeminiModel } from '../services/geminiClient';
 import * as htmlToImage from 'html-to-image';
 import * as pako from 'pako';
@@ -514,9 +514,9 @@ Cevabını mutlaka JSON formatında döndür. Eğer konuyla ilgili bir cevap bul
     };
     
     return (
-        <div className="flex h-dvh bg-gray-50 dark:bg-gray-900 relative overflow-hidden">
+        <div className="flex h-app bg-gray-50 dark:bg-gray-900 relative overflow-hidden">
              {notification && (
-                <div className={`fixed bottom-5 right-5 p-4 rounded-lg shadow-lg text-white z-50 animate-fade-in ${notification.type === 'success' ? 'bg-teal-500' : 'bg-red-500'}`}>
+                <div className={`fixed bottom-5 right-5 above-nav p-4 rounded-lg shadow-lg text-white z-50 animate-fade-in ${notification.type === 'success' ? 'bg-teal-500' : 'bg-red-500'}`}>
                     {notification.message}
                 </div>
             )}
@@ -535,7 +535,7 @@ Cevabını mutlaka JSON formatında döndür. Eğer konuyla ilgili bir cevap bul
             <aside className={`absolute top-0 left-0 h-full bg-white dark:bg-gray-800 shadow-lg transition-transform duration-300 ease-in-out z-30 flex flex-col ${isHistoryOpen ? 'translate-x-0' : '-translate-x-full'}`} style={{ width: '320px' }}>
                 <div className="p-4 border-b dark:border-gray-700 flex justify-between items-center">
                     <h2 className="font-bold text-lg">Geçmiş Aramalar</h2>
-                    <button onClick={() => setIsHistoryOpen(false)} className="p-1 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700"><CloseIcon /></button>
+                    <button onClick={() => setIsHistoryOpen(false)} aria-label="Geçmişi kapat" className="p-1 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700"><CloseIcon /></button>
                 </div>
                 {history.length > 0 ? (
                     <ul className="flex-1 overflow-y-auto p-2 space-y-1">
@@ -588,10 +588,10 @@ Cevabını mutlaka JSON formatında döndür. Eğer konuyla ilgili bir cevap bul
                 </div>
             </aside>
 
-            <div className="flex flex-col flex-1 h-dvh">
+            <div className="flex flex-col flex-1 h-app">
                 <header className="flex-shrink-0 bg-white dark:bg-gray-800 shadow-md p-4 flex justify-between items-center z-20">
                      <div className="flex items-center space-x-2">
-                        <button onClick={() => setIsHistoryOpen(true)} className="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700">
+                        <button onClick={() => setIsHistoryOpen(true)} aria-label="Geçmişi aç" title="Geçmiş" className="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700">
                             <HistoryIcon className="w-5 h-5" />
                         </button>
                         <div>
@@ -702,7 +702,8 @@ Cevabını mutlaka JSON formatında döndür. Eğer konuyla ilgili bir cevap bul
                                     {/* Disclaimer */}
                                     <div className="!mt-8 flex items-start space-x-3 p-3 text-sm text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/40 rounded-lg border border-amber-200 dark:border-amber-900/60 exclude-from-download">
                                         <InfoIcon className="w-5 h-5 flex-shrink-0 mt-0.5"/>
-                                        <p>Bu, yapay zeka tarafından üretilmiş bir özettir. Sunulan kaynakları ve alimlerin eserlerini bizzat araştırmanız tavsiye edilir.</p>
+                                        <p>Bu, yapay zekâ tarafından üretilmiş bir özettir. <strong>Alıntılar ve sayfa bilgileri doğrulanmamıştır</strong>; aynen kelimesi kelimesine Risale-i Nur'da geçmeyebilir. Metni{' '}
+                                            <a className="underline font-semibold" target="_blank" rel="noopener noreferrer" href={`https://www.google.com/search?q=${encodeURIComponent('site:erisale.com ' + (typeof messages[index - 1]?.content === 'string' ? messages[index - 1].content as string : ''))}`}>erisale.com'da arayın ↗</a>.</p>
                                     </div>
                                 </div>
                             )}

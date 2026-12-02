@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Type } from "@google/genai";
+import { Type } from "../services/schemaType";
 import { getGeminiClient, getGeminiModel } from '../services/geminiClient';
 import * as htmlToImage from 'html-to-image';
 import * as pako from 'pako';
@@ -334,14 +334,14 @@ const DuaSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
     };
     
     return (
-        <div className="flex h-dvh bg-gray-50 dark:bg-gray-900 relative overflow-hidden">
-            {notification && ( <div className={`fixed bottom-5 right-5 p-4 rounded-lg shadow-lg text-white z-50 animate-fade-in ${notification.type === 'success' ? 'bg-teal-500' : 'bg-red-500'}`}>{notification.message}</div> )}
+        <div className="flex h-app bg-gray-50 dark:bg-gray-900 relative overflow-hidden">
+            {notification && ( <div className={`fixed bottom-5 right-5 above-nav p-4 rounded-lg shadow-lg text-white z-50 animate-fade-in ${notification.type === 'success' ? 'bg-teal-500' : 'bg-red-500'}`}>{notification.message}</div> )}
             {presentationData && ( <div className="absolute -left-[9999px] top-0 w-[1080px]"><div ref={presentationRef}><PresentationCard question={presentationData.question} response={presentationData.response}/></div></div> )}
             
             <aside className={`absolute top-0 left-0 h-full bg-white dark:bg-gray-800 shadow-lg transition-transform duration-300 ease-in-out z-30 flex flex-col ${isHistoryOpen ? 'translate-x-0' : '-translate-x-full'}`} style={{ width: '320px' }}>
                 <div className="p-4 border-b dark:border-gray-700 flex justify-between items-center">
                     <h2 className="font-bold text-lg">Geçmiş Aramalar</h2>
-                    <button onClick={() => setIsHistoryOpen(false)} className="p-1 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700"><CloseIcon /></button>
+                    <button onClick={() => setIsHistoryOpen(false)} aria-label="Geçmişi kapat" className="p-1 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700"><CloseIcon /></button>
                 </div>
                 {history.length > 0 ? (
                     <ul className="flex-1 overflow-y-auto p-2 space-y-1">
@@ -374,10 +374,10 @@ const DuaSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
                 </div>
             </aside>
 
-            <div className="flex flex-col flex-1 h-dvh">
+            <div className="flex flex-col flex-1 h-app">
                 <header className="flex-shrink-0 bg-white dark:bg-gray-800 shadow-md p-4 flex justify-between items-center z-20">
                      <div className="flex items-center space-x-2">
-                        <button onClick={() => setIsHistoryOpen(true)} className="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700"><HistoryIcon className="w-5 h-5" /></button>
+                        <button onClick={() => setIsHistoryOpen(true)} aria-label="Geçmişi aç" title="Geçmiş" className="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700"><HistoryIcon className="w-5 h-5" /></button>
                         <div>
                             <h1 className="text-2xl font-bold text-gray-800 dark:text-gray-200">Dua & Zikir Arama</h1>
                             <p className="text-sm text-gray-500 dark:text-gray-400">Sünnet'ten duaları ve zikirleri bulun.</p>
@@ -409,7 +409,8 @@ const DuaSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
 
                                     {msg.content.sources?.length > 0 && (
                                         <section>
-                                            <h3 className="font-semibold text-teal-600 dark:text-teal-400 mb-2">Kaynaklar:</h3>
+                                            <h3 className="font-semibold text-teal-600 dark:text-teal-400 mb-1">Kaynaklar:</h3>
+                                            <p className="text-xs text-amber-700 dark:text-amber-400 mb-2">⚠ Bu kaynaklar yapay zekâ tarafından yazılmıştır ve doğrulanmamıştır. Hadis kaynaklarını "Hadis Ara" bölümünden kontrol edebilirsiniz.</p>
                                             <div className="space-y-3">
                                                 {msg.content.sources.map((source, i) => (
                                                     <div key={i} className="p-3 border border-gray-200 dark:border-gray-700 rounded-lg text-sm">

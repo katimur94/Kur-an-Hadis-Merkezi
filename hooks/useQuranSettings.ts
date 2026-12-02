@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { getReciterList } from '../services/api';
+import { ensureFont } from '../services/fontLoader';
 import type { Reciter } from '../types';
 
 export const FONT_LIST = [
@@ -29,6 +30,8 @@ export function useQuranSettings() {
         queryFn: getReciterList,
         staleTime: Infinity, // Reciter list rarely changes
     });
+
+    useEffect(() => { ensureFont(fontFamily); }, [fontFamily]);
 
     useEffect(() => {
         localStorage.setItem('quranReader', reader);

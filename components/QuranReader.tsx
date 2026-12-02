@@ -29,7 +29,8 @@ const QuranReader: React.FC<QuranReaderProps> = ({ onGoHome, initialPage, highli
     const [localError, setLocalError] = useState<string | null>(null);
 
     // UI Toggle State
-    const [isSidebarOpen, setSidebarOpen] = useState(true);
+    // Auf dem Handy würde die offene Liste den Mushaf verdecken: nur am Computer offen starten.
+    const [isSidebarOpen, setSidebarOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1024);
     const [isSettingsOpen, setSettingsOpen] = useState(false);
     const [isFocusMode, setIsFocusMode] = useState(false);
     const [pageAnimationClass, setPageAnimationClass] = useState<string>('');
@@ -156,7 +157,7 @@ const QuranReader: React.FC<QuranReaderProps> = ({ onGoHome, initialPage, highli
     };
 
     return (
-        <div className="flex h-dvh bg-gray-50 dark:bg-[#0f172a] text-gray-900 dark:text-gray-100 font-sans transition-colors duration-300">
+        <div className="flex h-app bg-gray-50 dark:bg-[#0f172a] text-gray-900 dark:text-gray-100 font-sans transition-colors duration-300">
             {/* onError: bei 404/Netzwerkfehler eines Tracks zum nächsten springen statt stumm stehenzubleiben */}
             <audio ref={audio.audioRef} onEnded={audio.handleAudioEnded} onError={audio.handleAudioEnded} />
 

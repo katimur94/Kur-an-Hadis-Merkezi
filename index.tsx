@@ -26,3 +26,9 @@ root.render(
     </QueryClientProvider>
   </React.StrictMode>
 );
+// Offline-Fähigkeit und "Zum Startbildschirm hinzufügen" (nur in der veröffentlichten Version).
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch((err) => console.warn('Service Worker nicht registriert:', err));
+  });
+}

@@ -1,11 +1,13 @@
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Type } from "@google/genai";
+import { Type } from '../services/schemaType';
 import { getGeminiClient, getGeminiModel } from '../services/geminiClient';
 import * as pako from 'pako';
 import type { AIHadithResponse, HadithResult, SourceInfo, ImamCommentary, FiqhSourceInfo } from '../types';
 import Spinner from './Spinner';
 import { HighlightableText } from './Lugat';
+import { findVerifiedHadiths } from '../services/verifiedSearch';
+import { VerifiedHadithCard, LegacyWarning } from './EvidenceCards';
 
 // --- ICONS ---
 const HomeIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="m2.25 12 8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h7.5" /></svg>);
@@ -137,6 +139,9 @@ const ImamCommentaryModal: React.FC<{
                     <button onClick={onClose} className="p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700"><CloseIcon /></button>
                 </div>
                 <div className="p-6 overflow-y-auto">
+                    <p className="mb-4 p-3 text-sm rounded-lg bg-amber-50 dark:bg-amber-900/30 text-amber-900 dark:text-amber-200">
+                        Bu yorumlar yapay zekâ tarafından özetlenmiştir ve mezhep kitaplarından doğrulanmamıştır. Hüküm için bir hocaya veya Diyanet'e danışın.
+                    </p>
                     <div className="mb-6 p-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg border-l-4 border-amber-500">
                         <p dir="rtl" className="font-amiri text-lg text-right leading-relaxed text-gray-800 dark:text-gray-200">{data.hadith.arabicText}</p>
                         <p className="text-gray-600 dark:text-gray-400 mt-2 italic">
@@ -264,7 +269,7 @@ const HadithSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
     }, [history, isHistoryLoaded]);
 
 
-    const getAIResponse = async (prompt: string, isContinuation: boolean, currentHistoryId: string) => {
+    const getAIResponse = async (question: string, isContinuation: boolean, currentHistoryId: string, previous?: { keywords: string[]; shownIds: string[] }) => {
         setIsLoading(true);
         setError(null);
         if (!isContinuation) {
@@ -272,51 +277,15 @@ const HadithSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
         }
 
         try {
-            if (!ai) {
-                throw new Error("Google Gemini API anahtarı yapılandırılmamış (VITE_API_KEY).");
-            }
-            const response = await ai.models.generateContent({
-                model: await getGeminiModel(),
-                contents: prompt,
-                config: {
-                    systemInstruction: `Sen Hadis ilimlerinde uzman bir İslam alimisin. Görevin, kullanıcının sorgusuyla ilgili sahih hadisleri bulmaktır. Kesinlikle kendi yorumunu veya özetini ekleme. Sadece hadisleri ve kaynaklarını listele. İlk cevapta en fazla 5 hadis sun. Eğer konuyla ilgili daha fazla hadis bulursan, 'hasMore' alanını 'true' olarak ayarla. Bulduğun her hadis için şu bilgileri yapılandırılmış bir formatta sunmalısın: 1. Hadisin orijinal Arapça metni. 2. Hadisin tam Türkçe çevirisi. 3. Hadisi kimin rivayet ettiği (örneğin, "Hz. Ebu Hureyre (r.a.) rivayet ediyor:"). 4. Detaylı kaynak bilgisini 'source' objesi içinde yapılandırılmış olarak sunmalısın. Bu obje 'book' (örn: Sahih-i Buhari), 'chapter' (örn: Kitabu'l-İman), 'hadithNumber' (örn: 5), ve MÜMKÜNSE 'volume' ve 'pageNumber' alanlarını içermelidir. Sadece tanınmış Sahih koleksiyonlardan bilgi ver.`,
-                    responseMimeType: "application/json",
-                    responseSchema: {
-                        type: Type.OBJECT,
-                        properties: {
-                            hadiths: {
-                                type: Type.ARRAY,
-                                items: {
-                                    type: Type.OBJECT,
-                                    properties: {
-                                        arabicText: { type: Type.STRING, description: 'Hadisin orijinal Arapça metni.' },
-                                        turkishText: { type: Type.STRING, description: 'Hadisin tam Türkçe çevirisi.' },
-                                        narrator: { type: Type.STRING, description: 'Hadisi kimin rivayet ettiği (örn: Hz. Ebu Hureyre (r.a.) rivayet ediyor:).' },
-                                        source: {
-                                            type: Type.OBJECT,
-                                            description: 'Hadisin detaylı ve yapılandırılmış kaynağı.',
-                                            properties: {
-                                                book: { type: Type.STRING, description: 'Ana hadis koleksiyonu (örn: Sahih-i Buhari).' },
-                                                chapter: { type: Type.STRING, description: 'Kitap veya bölüm adı (örn: Kitabu\'l-İman).' },
-                                                hadithNumber: { type: Type.STRING, description: 'Hadisin numarası.' },
-                                                volume: { type: Type.STRING, description: 'Cilt numarası (varsa).' },
-                                                pageNumber: { type: Type.STRING, description: 'Sayfa numarası (varsa).' }
-                                            }
-                                        }
-                                    }
-                                }
-                            },
-                            hasMore: {
-                                type: Type.BOOLEAN,
-                                description: 'Eğer konuyla ilgili daha fazla hadis varsa true.'
-                            }
-                        }
-                    }
-                }
-            });
-
-            const jsonString = response.text.trim();
-            const aiResponse: AIHadithResponse = JSON.parse(jsonString);
+            // Hadistexte kommen aus der Datenbank; die KI wählt nur passende aus.
+            const result = await findVerifiedHadiths(question, previous);
+            const aiResponse: AIHadithResponse = {
+                verifiedHadiths: result.hadiths,
+                hasMore: result.hasMore,
+                keywords: result.keywords,
+                shownIds: result.shownIds,
+                emptyReason: result.emptyReason,
+            };
             const newAiMessage: Message = { role: 'model', content: aiResponse };
             if (isContinuation) {
                 setMessages(prev => [...prev, newAiMessage]);
@@ -325,19 +294,15 @@ const HadithSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
             }
             setShowMore(aiResponse.hasMore);
 
-            // Update history
-            setHistory(prev => {
-                return prev.map(item => {
-                    if (item.id === currentHistoryId) {
-                        return { ...item, responses: [...item.responses, aiResponse] };
-                    }
-                    return item;
-                });
-            });
-
+            setHistory(prev => prev.map(item =>
+                item.id === currentHistoryId ? { ...item, responses: [...item.responses, aiResponse] } : item
+            ));
+            return true;
         } catch (err) {
-            console.error("AI Error:", err);
-            setError("Yapay zekadan cevap alınırken bir hata oluştu. Lütfen tekrar deneyin.");
+            console.error("Hadith search error:", err);
+            const message = err instanceof Error && err.message ? err.message : '';
+            setError(`Hadisler getirilirken bir hata oluştu. ${message} Lütfen tekrar deneyin.`.replace(/\s+/g, ' ').trim());
+            return false;
         } finally {
             setIsLoading(false);
         }
@@ -360,17 +325,21 @@ const HadithSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
         const newUserMessage: Message = { role: 'user', content: userInput };
         setMessages([newUserMessage]);
 
-        await getAIResponse(userInput, false, newHistoryItem.id);
+        const question = userInput;
+        setUserInput('');
+        const ok = await getAIResponse(question, false, newHistoryItem.id);
         // Fehlgeschlagene Anfragen hinterlassen sonst dauerhaft leere,
         // nicht anklickbare Einträge in der History.
         setHistory(prev => prev.filter(item => item.id !== newHistoryItem.id || item.responses.length > 0));
-        setUserInput('');
+        if (!ok) setUserInput(question);
     };
 
     const handleShowMore = async () => {
         if (!lastQueryRef.current || isLoading || !activeHistoryId) return;
-        const morePrompt = `${lastQueryRef.current} (lütfen devamını getir)`;
-        await getAIResponse(morePrompt, true, activeHistoryId);
+        const lastResponse = [...messages].reverse().find(m => typeof m.content !== 'string')?.content as AIHadithResponse | undefined;
+        await getAIResponse(lastQueryRef.current, true, activeHistoryId, lastResponse?.keywords?.length
+            ? { keywords: lastResponse.keywords, shownIds: lastResponse.shownIds ?? [] }
+            : undefined);
     };
 
     const handleClearHistory = () => {
@@ -441,7 +410,7 @@ const HadithSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
             if (!ai) {
                 throw new Error("Google Gemini API anahtarı yapılandırılmamış (VITE_API_KEY).");
             }
-            const prompt = `Sen fıkıh ve hadis ilimlerinde uzman bir alimsin. Aşağıda metni verilen hadis özelinde, Dört Büyük Sünni Mezhep İmamı'nın (İmam Ebu Hanife, İmam Şafii, İmam Malik, İmam Ahmed bin Hanbel) görüşlerini, bu hadisten çıkardıkları hükümleri veya yorumlarını açıkla. Her imamın görüşünü ayrı ayrı belirt ve her görüş için bu bilginin kaynağını (eser adı, yazar, mümkünse cilt ve sayfa numarası) yapılandırılmış bir 'source' nesnesi içinde ver. Eğer bir imamın bu hadisle ilgili özel bir görüşü yoksa bunu da belirt.\n\nHadis:\nArapça: ${hadith.arabicText}\nTürkçe: "${hadith.turkishText}"`;
+            const prompt = `Sen fıkıh ve hadis ilimlerinde uzman bir alimsin. Aşağıda metni verilen hadis özelinde, Dört Büyük Sünni Mezhep İmamı'nın (İmam Ebu Hanife, İmam Şafii, İmam Malik, İmam Ahmed bin Hanbel) görüşlerini, bu hadisten çıkardıkları hükümleri veya yorumlarını açıkla. Her imamın görüşünü ayrı ayrı belirt ve her görüş için mezhebin bu konudaki temel eserinin adını ve yazarını 'source' nesnesinde ver. Cilt veya sayfa numarası YAZMA. Emin olmadığın bir görüşü uydurma; bir imamın bu hadisle ilgili bilinen özel bir görüşü yoksa bunu açıkça belirt.\n\nHadis:\nArapça: ${hadith.arabicText}\nTürkçe: "${hadith.turkishText}"`;
 
             const response = await ai.models.generateContent({
                 model: await getGeminiModel(),
@@ -461,8 +430,6 @@ const HadithSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
                                     properties: {
                                         bookTitle: { type: Type.STRING, description: "Eserin adı (örn: el-Umm)." },
                                         author: { type: Type.STRING, description: "Eserin yazarı (örn: İmam Şafii)." },
-                                        volume: { type: Type.STRING, description: "Cilt numarası (varsa)." },
-                                        pageNumber: { type: Type.STRING, description: "Sayfa numarası (varsa)." }
                                     }
                                 }
                             }
@@ -505,9 +472,9 @@ const HadithSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
     };
 
     return (
-        <div className="flex h-dvh bg-gray-50 dark:bg-gray-900 relative overflow-hidden">
+        <div className="flex h-app bg-gray-50 dark:bg-gray-900 relative overflow-hidden">
             {notification && (
-                <div className={`fixed bottom-5 right-5 p-4 rounded-lg shadow-lg text-white z-50 animate-fade-in ${notification.type === 'success' ? 'bg-teal-500' : 'bg-red-500'}`}>
+                <div className={`fixed bottom-5 right-5 above-nav p-4 rounded-lg shadow-lg text-white z-50 animate-fade-in ${notification.type === 'success' ? 'bg-teal-500' : 'bg-red-500'}`}>
                     {notification.message}
                 </div>
             )}
@@ -515,7 +482,7 @@ const HadithSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
             <aside className={`absolute top-0 left-0 h-full bg-white dark:bg-gray-800 shadow-lg transition-transform duration-300 ease-in-out z-30 flex flex-col ${isHistoryOpen ? 'translate-x-0' : '-translate-x-full'}`} style={{ width: '320px' }}>
                 <div className="p-4 border-b dark:border-gray-700 flex justify-between items-center">
                     <h2 className="font-bold text-lg">Geçmiş Aramalar</h2>
-                    <button onClick={() => setIsHistoryOpen(false)} className="p-1 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700"><CloseIcon /></button>
+                    <button onClick={() => setIsHistoryOpen(false)} aria-label="Geçmişi kapat" className="p-1 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700"><CloseIcon /></button>
                 </div>
                 {history.length > 0 ? (
                     <ul className="flex-1 overflow-y-auto p-2 space-y-1">
@@ -541,7 +508,7 @@ const HadithSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
                                         <button onClick={() => handleHistoryItemClick(item)} className="flex-1 text-left p-2.5 text-sm truncate" title={item.customTitle || item.question}>
                                             {item.customTitle || item.question}
                                         </button>
-                                        <div className="flex items-center space-x-1 pr-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                                        <div className="flex items-center space-x-1 pr-2 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100 transition-opacity">
                                             <button onClick={(e) => handleEditHistoryItem(e, item)} title="Yeniden Adlandır" className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-600"><EditIcon className="w-4 h-4 text-gray-500" /></button>
                                             <button onClick={(e) => handleShareHistoryItem(e, item)} title="Paylaş" className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-600" disabled={sharingId === item.id}>
                                                 {sharingId === item.id ? <MiniSpinner /> : <ShareIcon className="w-4 h-4 text-gray-500" />}
@@ -569,15 +536,15 @@ const HadithSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
             </aside>
 
             {/* Main Content */}
-            <div className="flex flex-col flex-1 h-dvh">
+            <div className="flex flex-col flex-1 h-app">
                 <header className="flex-shrink-0 bg-white dark:bg-gray-800 shadow-md p-4 flex justify-between items-center z-20">
                     <div className="flex items-center space-x-2">
-                        <button onClick={() => setIsHistoryOpen(true)} className="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700">
+                        <button onClick={() => setIsHistoryOpen(true)} aria-label="Geçmişi aç" title="Geçmiş" className="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700">
                             <HistoryIcon className="w-5 h-5" />
                         </button>
                         <div>
-                            <h1 className="text-2xl font-bold text-gray-800 dark:text-gray-200">Yapay Zeka ile Hadis Ara</h1>
-                            <p className="text-sm text-gray-500 dark:text-gray-400">Konu belirterek hadisleri keşfedin.</p>
+                            <h1 className="text-lg sm:text-2xl font-bold text-gray-800 dark:text-gray-200">Hadis Ara</h1>
+                            <p className="hidden sm:block text-sm text-gray-500 dark:text-gray-400">Kütüb-i Sitte, Muvatta ve Nevevî'den doğrulanmış hadisler</p>
                         </div>
                     </div>
                     <button onClick={onGoHome} className="flex items-center space-x-2 px-4 py-2 rounded-md text-sm font-medium bg-white dark:bg-gray-700 shadow-sm hover:bg-gray-100 dark:hover:bg-gray-600">
@@ -591,6 +558,7 @@ const HadithSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
                         <div className="text-center text-gray-500 dark:text-gray-400 pt-16">
                             <p className="text-lg">Aramak istediğiniz konuyu yazın.</p>
                             <p className="text-sm">Örn: "Namazın önemi hakkında hadisler"</p>
+                            <p className="text-xs mt-6 max-w-md mx-auto">Hadis metinleri yapay zekâ tarafından yazılmaz: Buhârî, Müslim, Ebû Dâvûd, Tirmizî, Nesâî, İbn Mâce, Muvatta ve Nevevî'nin Kırk Hadis'inden oluşan veri tabanından alınır. Her hadiste kaynağa giden bir bağlantı vardır.</p>
                         </div>
                     )}
                     {messages.map((msg, index) => (
@@ -601,7 +569,27 @@ const HadithSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
                                 </div>
                             ) : (
                                 <div className="max-w-lg lg:max-w-2xl w-full px-4 py-3 rounded-xl bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200 shadow-md space-y-4">
+                                    {msg.content.verifiedHadiths ? (
+                                        <div className="space-y-5">
+                                            {msg.content.verifiedHadiths.length === 0 && (
+                                                <p className="text-gray-600 dark:text-gray-400">{msg.content.emptyReason || 'Uygun hadis bulunamadı.'}</p>
+                                            )}
+                                            {msg.content.verifiedHadiths.map((h) => (
+                                                <div key={h.id} className="space-y-1">
+                                                    <VerifiedHadithCard hadith={h} />
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleHadithClick({ arabicText: h.arabicText, turkishText: h.turkishText || h.englishText || '', narrator: '', source: { book: h.bookName, chapter: h.sectionName || '', hadithNumber: h.displayNumber } })}
+                                                        className="text-sm font-medium text-amber-700 dark:text-amber-400 px-2 py-2 hover:underline"
+                                                    >
+                                                        Mezhep imamları bu hadisi nasıl anlamış? (yapay zekâ özeti)
+                                                    </button>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    ) : (
                                     <div className="space-y-4">
+                                        <LegacyWarning />
                                         {msg.content.hadiths?.map((hadith, hIndex) => {
                                             const hadithIdentifier = hadith.arabicText.slice(0, 30);
                                             return (
@@ -638,6 +626,7 @@ const HadithSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
                                             )
                                         })}
                                     </div>
+                                    )}
                                 </div>
                             )}
                         </div>
@@ -656,8 +645,9 @@ const HadithSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
 
                     {isLoading && (
                         <div className="flex justify-start">
-                            <div className="max-w-lg lg:max-w-2xl px-4 py-3 rounded-xl bg-white dark:bg-gray-800 shadow-md">
+                            <div className="max-w-lg lg:max-w-2xl px-4 py-3 rounded-xl bg-white dark:bg-gray-800 shadow-md flex items-center gap-3" role="status" aria-live="polite">
                                 <Spinner />
+                                <p className="text-sm text-gray-600 dark:text-gray-400">Hadis veri tabanında aranıyor, en uygunları seçiliyor… (10–20 sn)</p>
                             </div>
                         </div>
                     )}

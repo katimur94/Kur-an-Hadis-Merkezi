@@ -23,6 +23,24 @@ export interface GenerateContentProxyResponse {
 
 /** Ruft die Gemini-API über den serverseitigen Netlify-Proxy auf. */
 export const generateViaProxy = async (request: GenerateContentRequest): Promise<GenerateContentProxyResponse> => {
+    try {
+        return await generateOnce(request);
+    } catch (err) {
+        // Überlastung (503) oder ein hängender Aufruf (504) ist bei Gemini oft nur kurz:
+        // einmal erneut versuchen (im Test klappte der zweite Versuch in 1–2 s).
+        if (err instanceof ProxyHttpError && (err.status === 503 || err.status === 504)) {
+            await new Promise(r => setTimeout(r, err.status === 503 ? 2000 : 300));
+            return generateOnce(request);
+        }
+        throw err;
+    }
+};
+
+class ProxyHttpError extends Error {
+    constructor(message: string, public status: number) { super(message); }
+}
+
+const generateOnce = async (request: GenerateContentRequest): Promise<GenerateContentProxyResponse> => {
     let res: Response;
     // Timeout, damit die UI bei hängenden Verbindungen nicht endlos im Lade-Zustand bleibt.
     const controller = new AbortController();
@@ -44,7 +62,10 @@ export const generateViaProxy = async (request: GenerateContentRequest): Promise
     }
     const data = await res.json().catch(() => null);
     if (!res.ok) {
-        throw new Error((data && typeof data.error === 'string' && data.error) || `Gemini proxy hatası (HTTP ${res.status})`);
+        const fallback = res.status === 502 || res.status === 504
+            ? 'Yapay zekâ zamanında cevap veremedi.'
+            : `Yapay zekâ hatası (HTTP ${res.status}).`;
+        throw new ProxyHttpError((data && typeof data.error === 'string' && data.error) || fallback, res.status);
     }
     return { text: typeof data?.text === 'string' ? data.text : '' };
 };
@@ -126,4 +147,38 @@ export const resetGeminiModelCache = (): void => {
         localStorage.removeItem(CACHE_KEY);
         localStorage.removeItem(CACHE_TS_KEY);
     } catch { /* ignore */ }
+};
+
+export interface TdvPosition { madhab: string; position: string; quote: string; url: string; title: string }
+
+/**
+ * Lässt Gemini die passenden Artikel der TDV İslâm Ansiklopedisi lesen (über Googles
+ * eigenen Zugang) und die Mezhep-Ansichten mit wörtlichem Zitat herausziehen.
+ * Fehler sind nicht schlimm: dann bleibt es bei der ungeprüften Zusammenfassung.
+ */
+export const researchTdv = async (question: string, terms: string[]): Promise<TdvPosition[]> => {
+    if (!terms.length) return [];
+    const model = await getGeminiModel().catch(() => FALLBACK_MODEL);
+    const attempt = async (): Promise<{ positions: TdvPosition[]; failed: boolean }> => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 29_000);
+        try {
+            const res = await fetch(PROXY_ENDPOINT, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'tdvResearch', model, question, terms }),
+                signal: controller.signal,
+            });
+            if (!res.ok) return { positions: [], failed: res.status === 503 };
+            const data = await res.json();
+            // Nur bei "überlastet" lohnt ein zweiter Versuch; ein Zeitüberschreiten würde sich wiederholen.
+            return { positions: Array.isArray(data?.positions) ? data.positions as TdvPosition[] : [], failed: data?.reason === 'busy' };
+        } catch {
+            return { positions: [], failed: false };
+        } finally {
+            clearTimeout(timer);
+        }
+    };
+    const first = await attempt();
+    return first.failed ? (await attempt()).positions : first.positions;
 };

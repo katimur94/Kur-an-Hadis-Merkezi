@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Type } from "@google/genai";
+import { Type } from "../services/schemaType";
 import { getGeminiClient, getGeminiModel } from '../services/geminiClient';
 import { getSurahList, getPageDetail, getSurahDetailForPageJump } from '../services/api';
 import { surahPageRanges } from '../services/quranData';
@@ -7,6 +7,7 @@ import { createRecitationMatcher, normalizeText, isWordMatch, type RecitationMat
 import { useRecitationRecognition, IS_ANDROID, type RecognitionStopReason } from '../hooks/useRecitationRecognition';
 import type { SurahSummary, CombinedAyah, WordAnalysisResult, PageAnalysis } from '../types';
 import Spinner from './Spinner';
+import { ensureFont, ensureFonts } from '../services/fontLoader';
 
 interface LiveWordStatus {
     status: MatchStatus;
@@ -264,6 +265,7 @@ const QuranRecitationChecker: React.FC<{ onGoHome: () => void }> = ({ onGoHome }
     useEffect(() => {
         localStorage.setItem('recitationFontSize', fontSize.toString());
         localStorage.setItem('recitationFontFamily', fontFamily);
+        ensureFont(fontFamily);
     }, [fontSize, fontFamily]);
 
     // Live tracking: inkrementeller Matcher statt Komplett-Rescan bei jedem Interim-Result.
@@ -506,7 +508,7 @@ ASR hatalarını (benzer sesli kelimeler, birleşik yazımlar) hata olarak sayma
     });
 
     return (
-        <div className="flex h-dvh bg-gray-100 dark:bg-gray-900 text-gray-900 dark:text-gray-100">
+        <div className="flex h-app bg-gray-100 dark:bg-gray-900 text-gray-900 dark:text-gray-100">
             {isSidebarOpen && (
                 <div className="fixed inset-0 bg-black/40 z-10 lg:hidden" onClick={() => setSidebarOpen(false)} aria-hidden="true"></div>
             )}
@@ -582,7 +584,7 @@ ASR hatalarını (benzer sesli kelimeler, birleşik yazımlar) hata olarak sayma
 
                 <footer className="flex-shrink-0 bg-white dark:bg-gray-800 shadow-inner p-2 pb-[env(safe-area-inset-bottom)] flex justify-between items-center">
                     <button onClick={() => jumpToPage(currentPage - 1)} disabled={currentPage === 1 || recitationStatus === 'recording'} className="px-4 py-2 rounded-md disabled:opacity-50 flex items-center space-x-2 hover:bg-gray-100 dark:hover:bg-gray-700"><ChevronLeftIcon className="w-5 h-5" /> <span>Önceki</span></button>
-                    <div className="fixed bottom-10 left-1/2 -translate-x-1/2 z-20">
+                    <div className="fixed bottom-10 left-1/2 above-nav -translate-x-1/2 z-20">
                         <button onClick={handleReciteClick} disabled={isLoadingPage || recitationStatus === 'analyzing'} className={`flex items-center justify-center w-20 h-20 rounded-full text-white transition-all duration-300 ease-in-out focus:outline-none focus:ring-4 focus:ring-opacity-50 disabled:bg-gray-500 disabled:cursor-not-allowed ${recitationStatus === 'recording' ? 'bg-red-600 hover:bg-red-700 focus:ring-red-400 shadow-lg animate-pulse' : 'bg-teal-600 hover:bg-teal-700 focus:ring-teal-400 shadow-lg'}`} aria-label={recitationStatus === 'recording' ? 'Stop Reciting' : 'Start Reciting'}>
                             {recitationStatus === 'recording' ? <StopCircleIcon className="w-8 h-8" /> : <MicIcon className="w-8 h-8" />}
                         </button>
@@ -604,7 +606,7 @@ ASR hatalarını (benzer sesli kelimeler, birleşik yazımlar) hata olarak sayma
                         <div className="space-y-6">
                             <div>
                                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Yazı Tipi (Arapça)</label>
-                                <select value={fontFamily} onChange={e => setFontFamily(e.target.value)} className="w-full p-2 border border-gray-300 rounded-md dark:bg-gray-700 dark:border-gray-600 focus:ring-teal-500 focus:border-teal-500">
+                                <select value={fontFamily} onFocus={() => ensureFonts(FONT_LIST.map(f => f.value))} onPointerDown={() => ensureFonts(FONT_LIST.map(f => f.value))} onChange={e => setFontFamily(e.target.value)} className="w-full p-2 border border-gray-300 rounded-md dark:bg-gray-700 dark:border-gray-600 focus:ring-teal-500 focus:border-teal-500">
                                     {FONT_LIST.map(font => <option key={font.name} value={font.value} style={{ fontFamily: font.value }}>{font.name}</option>)}
                                 </select>
                             </div>
