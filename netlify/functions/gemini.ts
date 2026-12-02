@@ -133,6 +133,31 @@ export default async (req: Request, context?: { ip?: string }): Promise<Response
         }
     }
 
+    // TEST (vorläufig): Kann Gemini TDV-Artikel über Googles eigenen Zugang lesen?
+    if (body?.action === 'tdvProbe') {
+        const prompt = String(body.prompt ?? '').slice(0, 4000);
+        const model = ALLOWED_MODELS.has(body.model) ? body.model : MODEL_CANDIDATES[0];
+        if (!prompt.includes('islamansiklopedisi.org.tr')) return jsonResponse(400, { error: 'bad prompt' }, corsHeaders);
+        const tools: any[] = [];
+        if (body.tools !== 'search') tools.push({ urlContext: {} });
+        if (body.tools !== 'url') tools.push({ googleSearch: {} });
+        const t0 = Date.now();
+        try {
+            const response: any = await Promise.race([
+                ai.models.generateContent({ model, contents: prompt, config: { tools, maxOutputTokens: 2048, thinkingConfig: { thinkingLevel: 'low' } } as any }),
+                new Promise<never>((_, reject) => setTimeout(() => reject(new Error('PROXY_TIMEOUT')), REQUEST_TIMEOUT_MS)),
+            ]);
+            const cand = response.candidates?.[0] ?? {};
+            return jsonResponse(200, {
+                ms: Date.now() - t0, model, text: response.text ?? '',
+                urlContext: cand.urlContextMetadata ?? null,
+                grounding: cand.groundingMetadata ? { queries: cand.groundingMetadata.webSearchQueries, chunks: cand.groundingMetadata.groundingChunks?.map((c: any) => c.web) } : null,
+            }, corsHeaders);
+        } catch (err: any) {
+            return jsonResponse(502, { ms: Date.now() - t0, model, error: String(err?.message ?? err).slice(0, 800) }, corsHeaders);
+        }
+    }
+
     const { model, contents, config } = body ?? {};
     if (typeof model !== 'string' || !model || contents === undefined || contents === null) {
         return jsonResponse(400, { error: '"model" ve "contents" alanları zorunludur.' }, corsHeaders);
