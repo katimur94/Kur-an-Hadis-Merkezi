@@ -233,6 +233,7 @@ const FiqhChat: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
                 const sourceParts = [p.source?.bookTitle, p.source?.author, p.source?.volume ? `Cilt ${p.source.volume}` : null, p.source?.pageNumber ? `Sayfa ${p.source.pageNumber}` : null].filter(Boolean);
                 textToCopy += `- ${p.madhab} Mezhebi: ${p.position}\n`;
                 if (sourceParts.length) textToCopy += `  (Temel eser: ${sourceParts.join(', ')})\n`;
+                if (p.verifiedSource) textToCopy += `  (Kaynak: TDV İslâm Ansiklopedisi, "${p.verifiedSource.title}" – ${p.verifiedSource.url})\n`;
                 textToCopy += '\n';
             });
         }
@@ -522,12 +523,33 @@ const FiqhChat: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
                                     {msg.content.madhahibPositions?.length > 0 && (
                                         <section>
                                             <h2 className="text-xl font-bold text-teal-600 dark:text-teal-400 mb-1">Mezheplerin Görüşleri</h2>
-                                            <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">Yapay zekâ özeti: mezhep kitaplarından sayfa sayfa doğrulanmamıştır.</p>
+                                            {(msg.content.encyclopediaSources?.length ?? 0) > 0 ? (
+                                                <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
+                                                    Yeşil işaretli görüşler, şu kaynaktaki metinden yapay zekâ ile özetlenmiştir:{' '}
+                                                    {msg.content.encyclopediaSources!.map((src, si) => (
+                                                        <React.Fragment key={src.url}>
+                                                            {si > 0 && ', '}
+                                                            <a href={src.url} target="_blank" rel="noopener noreferrer" className="underline font-semibold text-teal-700 dark:text-teal-400">TDV İslâm Ansiklopedisi, “{src.title}” maddesi ↗</a>
+                                                        </React.Fragment>
+                                                    ))}
+                                                </p>
+                                            ) : (
+                                                <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">Yapay zekâ özeti: kaynak metinle doğrulanmamıştır.</p>
+                                            )}
                                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                                 {msg.content.madhahibPositions.map((item, i) => (
-                                                    <div key={i} className="p-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg border-l-4 border-amber-500 flex flex-col justify-between">
+                                                    <div key={i} className={`p-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg border-l-4 ${item.verifiedSource ? 'border-emerald-500' : 'border-amber-500'} flex flex-col justify-between`}>
                                                         <div>
                                                             <h3 className="font-semibold text-gray-800 dark:text-gray-200">{item.madhab} Mezhebi</h3>
+                                                            {item.verifiedSource ? (
+                                                                <a href={item.verifiedSource.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 mt-1 min-h-8 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline">
+                                                                    ✓ Kaynaktan: TDV İslâm Ansiklopedisi, “{item.verifiedSource.title}” ↗
+                                                                </a>
+                                                            ) : (
+                                                                <span className="inline-block mt-1 text-xs font-semibold text-amber-700 dark:text-amber-400">
+                                                                    {item.notInSource ? '⚠ Kaynak metinde doğrulanamadı' : '⚠ Doğrulanmamış yapay zekâ özeti'}
+                                                                </span>
+                                                            )}
                                                             <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
                                                                 <HighlightableText>{item.position}</HighlightableText>
                                                             </p>

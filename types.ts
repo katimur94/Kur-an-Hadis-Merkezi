@@ -136,6 +136,16 @@ export interface MadhabPosition {
     madhab: string;
     position: string;
     source: FiqhSourceInfo;
+    /** Gesetzt, wenn die Ansicht aus einem echten Quelltext (TDV İslâm Ansiklopedisi) zusammengefasst wurde. */
+    verifiedSource?: EncyclopediaSource;
+    /** true = Quelle geladen, aber dieser Mezhep kommt darin nicht vor. */
+    notInSource?: boolean;
+}
+
+export interface EncyclopediaSource {
+    title: string;
+    url: string;
+    author?: string;
 }
 
 export interface FiqhHadith {
@@ -163,6 +173,8 @@ export interface FiqhResponse {
     hadithEvidence?: VerifiedHadith[];
     quranEvidence?: VerifiedAyah[];
     evidenceNote?: string;
+    /** Quellartikel, aus denen die Mezhep-Ansichten stammen. */
+    encyclopediaSources?: EncyclopediaSource[];
 }
 
 

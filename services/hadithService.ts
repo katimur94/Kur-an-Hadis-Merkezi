@@ -143,6 +143,21 @@ export const searchHadithCandidates = async (
     return { total: data.total ?? 0, candidates: (data.candidates ?? []) as HadithCandidate[] };
 };
 
+export interface EncyclopediaArticle { title: string; url: string; author?: string; passages: string[] }
+
+/** Holt passende Abschnitte aus der TDV İslâm Ansiklopedisi (über unsere Netlify-Funktion). */
+export const fetchFiqhSources = async (terms: string[], keywords: string[]): Promise<EncyclopediaArticle[]> => {
+    if (!terms.length) return [];
+    const res = await fetchWithTimeout('/.netlify/functions/fiqh-sources', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ terms, keywords }),
+    }, 20_000);
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error || `Kaynak araması başarısız (HTTP ${res.status}).`);
+    return (data?.articles ?? []) as EncyclopediaArticle[];
+};
+
 interface SingleHadithFile {
     metadata: { name: string; section?: Record<string, string> };
     hadiths: { hadithnumber: number; arabicnumber?: number | string; text: string; grades?: { name: string; grade: string }[]; reference?: { book: number; hadith: number } }[];

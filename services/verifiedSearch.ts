@@ -7,8 +7,8 @@
 import { getGeminiClient, getGeminiModel } from './geminiClient';
 import { Type } from './schemaType';
 import {
-    searchHadithCandidates, fetchVerifiedHadith, fetchVerifiedAyah, settleAll, parseAyahRef,
-    HADITH_BOOKS, type HadithCandidate,
+    searchHadithCandidates, fetchVerifiedHadith, fetchVerifiedAyah, settleAll, parseAyahRef, fetchFiqhSources,
+    HADITH_BOOKS, type HadithCandidate, type EncyclopediaArticle,
 } from './hadithService';
 import type { VerifiedHadith, VerifiedAyah, FiqhResponse, MadhabPosition } from '../types';
 
@@ -43,20 +43,24 @@ const clip = (text: string, max: number) => (text.length > max ? text.slice(0, m
 // ---------------------------------------------------------------------------
 // 1. Suchplan
 // ---------------------------------------------------------------------------
-interface SearchPlan { keywords: string[]; quranRefs?: string[] }
+interface SearchPlan { keywords: string[]; quranRefs?: string[]; tdvTerms?: string[] }
 
 const planSearch = async (question: string, withQuran: boolean): Promise<SearchPlan> => {
     const properties: Record<string, object> = {
         keywords: { type: Type.ARRAY, items: { type: Type.STRING } },
     };
-    if (withQuran) properties.quranRefs = { type: Type.ARRAY, items: { type: Type.STRING } };
+    if (withQuran) {
+        properties.quranRefs = { type: Type.ARRAY, items: { type: Type.STRING } };
+        properties.tdvTerms = { type: Type.ARRAY, items: { type: Type.STRING } };
+    }
 
     const prompt = `Bir hadis veri tabanında (İngilizce ve Türkçe hadis metinleri) arama yapacağız.
 Kullanıcının sorusu: "${question}"
 
 Görev:
 - "keywords": Konuyu en iyi yakalayan 6-12 arama kelimesi üret. Hem İngilizce (hadis çevirilerinde geçen kelimeler, örn: prayer, fasting, traveler, intention) hem Türkçe kök kelimeler (örn: namaz, oruç, yolcu, niyet) olsun. Tek kelimeler kullan, cümle kurma. İsim (kişi adı) kullanma.${withQuran ? `
-- "quranRefs": Bu soruyla DOĞRUDAN ilgili, emin olduğun en fazla 4 ayeti SADECE RAKAMLA "sure:ayet" biçiminde yaz (örn: "2:183", "4:101"; sure adı yazma). Emin değilsen boş bırak. Ayet metni yazma.` : ''}`;
+- "quranRefs": Bu soruyla DOĞRUDAN ilgili, emin olduğun en fazla 4 ayeti SADECE RAKAMLA "sure:ayet" biçiminde yaz (örn: "2:183", "4:101"; sure adı yazma). Emin değilsen boş bırak. Ayet metni yazma.
+- "tdvTerms": TDV İslâm Ansiklopedisi'nde bu konunun fıkhî hükümlerini anlatan 1-3 madde başlığı (tek kelime ya da kısa terim, Türkçe, örn: "sefer", "abdest", "zekât", "teyemmüm", "nikâh", "savm"). En uygun olanı başa yaz.` : ''}`;
 
     const plan = await generateJson<SearchPlan>(prompt, { type: Type.OBJECT, properties, required: ['keywords'] }, { maxTokens: 1024, temperature: 0.1 });
     const keywords = (plan.keywords ?? []).filter(k => typeof k === 'string' && k.trim()).slice(0, 14);
@@ -65,6 +69,7 @@ Görev:
     return {
         keywords: [...new Set([...keywords, ...fromQuestion])],
         quranRefs: (plan.quranRefs ?? []).filter(r => parseAyahRef(r)).slice(0, 4),
+        tdvTerms: (plan.tdvTerms ?? []).filter(t => typeof t === 'string' && t.trim()).slice(0, 3),
     };
 };
 
@@ -158,7 +163,7 @@ export const findVerifiedHadiths = async (
 // ---------------------------------------------------------------------------
 interface FiqhDraft {
     summary: string;
-    madhahibPositions: { madhab: string; position: string; sourceBook?: string }[];
+    madhahibPositions: { madhab: string; position: string; sourceBook?: string; sourceLabel?: string; foundInSource?: boolean }[];
     usedHadiths: string[];
     usedAyahs: string[];
     evidenceNote?: string;
@@ -170,7 +175,8 @@ const FIQH_SYSTEM = `Sen dört Sünni mezhebi (Hanefi, Şafii, Maliki, Hanbeli) 
 - Özette bir delile dayandığında köşeli parantezle etiketini yaz, örn: "Yolcu oruç tutmayabilir [A1] [H2]."
 - Verilen deliller soruyu cevaplamaya yetmiyorsa bunu açıkça söyle ve "evidenceNote" alanında belirt.
 - Mezhep görüşlerinde emin olmadığın yerde "Bu konuda net bilgi verilemiyor" yaz; tahmin etme.
-- Kullanıcı pratik bir cevap bekler: delillerde geçmeyen uygulama ayrıntılarını (ör. mesafe, süre, miktar, nisap) her mezhebin görüşü içinde, o mezhebin bilinen ve yaygın görüşüne göre kısaca belirt. Bunlar için ayet/hadis etiketi kullanma.
+- MEZHEP GÖRÜŞLERİ: Sana "KAYNAK METİNLER" (T1, T2, … TDV İslâm Ansiklopedisi) verildiyse, her mezhebin görüşünü SADECE bu metinlerde yazanlara dayanarak özetle; pratik ayrıntıları (mesafe, süre, miktar, nisap) metinde geçtiği kadarıyla ver. "sourceLabel" alanına dayandığın metnin etiketini yaz (örn: "T1") ve "foundInSource": true yap. O mezhebin görüşü metinlerde açıkça geçmiyorsa "foundInSource": false yap ve "position" alanına sadece "Kaynak metinde bu mezhebin görüşü geçmiyor." yaz; kendi bilginden ekleme.
+- Hiç KAYNAK METİN verilmediyse, mezhep görüşlerini bilinen yaygın görüşe göre kısaca yaz, "foundInSource": false bırak.
 - Cilt veya sayfa numarası YAZMA. "sourceBook" alanına sadece mezhebin temel eserinin adını yaz (örn: "el-Hidâye", "el-Mecmû'", "el-Mudevvene", "el-Muğnî"), emin değilsen boş bırak.
 - Cevap Türkçe, sade ve anlaşılır olsun.
 ÖZEL KURAL: Soru bir şartlar/farzlar listesi istiyorsa (örn: namazın şartları), özeti kısa bir giriş + numaralı liste olarak yaz; her maddenin başlığını **kalın** yap ve altında açıkla.`;
@@ -178,10 +184,12 @@ const FIQH_SYSTEM = `Sen dört Sünni mezhebi (Hanefi, Şafii, Maliki, Hanbeli) 
 export const answerFiqhQuestion = async (question: string): Promise<FiqhResponse> => {
     const plan = await planSearch(question, true);
 
-    const [hadithResult, ayahs] = await Promise.all([
+    const [hadithResult, ayahs, articles] = await Promise.all([
         searchHadithCandidates(plan.keywords, { limit: 14 }).catch(() => ({ total: 0, candidates: [] as HadithCandidate[] })),
         settleAll((plan.quranRefs ?? []).map(ref => fetchVerifiedAyah(ref))),
+        fetchFiqhSources(plan.tdvTerms ?? [], [question, ...plan.keywords]).catch(() => [] as EncyclopediaArticle[]),
     ]);
+    const articleLabels = articles.map((a, i) => ({ label: `T${i + 1}`, a }));
     const candidates = hadithResult.candidates;
 
     const ayahLabels = ayahs.map((a, i) => ({ label: `A${i + 1}`, a }));
@@ -190,6 +198,9 @@ export const answerFiqhQuestion = async (question: string): Promise<FiqhResponse
     const evidenceText = [
         ayahLabels.length ? 'AYETLER (Diyanet meali):\n' + ayahLabels.map(({ label, a }) => `[${label}] ${a.surahName} ${a.ref}: ${clip(a.turkishText, 600)}`).join('\n') : 'AYETLER: (yok)',
         hadithLabels.length ? 'HADİSLER (veri tabanından):\n' + hadithLabels.map(({ label, c }) => formatCandidate(c, label)).join('\n\n') : 'HADİSLER: (yok)',
+        articleLabels.length
+            ? 'KAYNAK METİNLER (TDV İslâm Ansiklopedisi, mezhep görüşleri için):\n' + articleLabels.map(({ label, a }) => `[${label}] "${a.title}" maddesi:\n${a.passages.join('\n')}`).join('\n\n')
+            : 'KAYNAK METİNLER: (yok)',
     ].join('\n\n');
 
     const draft = await generateJson<FiqhDraft>(`Soru: "${question}"\n\n${evidenceText}`, {
@@ -200,7 +211,10 @@ export const answerFiqhQuestion = async (question: string): Promise<FiqhResponse
                 type: Type.ARRAY,
                 items: {
                     type: Type.OBJECT,
-                    properties: { madhab: { type: Type.STRING }, position: { type: Type.STRING }, sourceBook: { type: Type.STRING } },
+                    properties: {
+                        madhab: { type: Type.STRING }, position: { type: Type.STRING }, sourceBook: { type: Type.STRING },
+                        sourceLabel: { type: Type.STRING }, foundInSource: { type: Type.BOOLEAN },
+                    },
                     required: ['madhab', 'position'],
                 },
             },
@@ -242,11 +256,30 @@ export const answerFiqhQuestion = async (question: string): Promise<FiqhResponse
         return mapped ? ` [${mapped}]` : '';
     });
 
-    const madhahibPositions: MadhabPosition[] = (draft.madhahibPositions ?? []).slice(0, 4).map(p => ({
-        madhab: p.madhab,
-        position: p.position,
-        source: { bookTitle: p.sourceBook?.trim() || '' },
-    }));
+    // Mezhep-Ansicht gilt nur als belegt, wenn das genannte Quellstück existiert und
+    // der Mezhep darin tatsächlich vorkommt (Schutz gegen erfundene Zuordnungen).
+    const articleByLabel = new Map(articleLabels.map(x => [x.label, x.a]));
+    const madhabStem = (m: string) => {
+        const f = m.toLocaleLowerCase('tr');
+        if (f.includes('hanef')) return /Hanef[iî]/;
+        if (f.includes('şafi') || f.includes('şâfi') || f.includes('safi')) return /[ŞS][aâ]fi[iî]/;
+        if (f.includes('malik') || f.includes('mâlik')) return /M[aâ]lik[iî]/;
+        if (f.includes('hanbel')) return /Hanbel[iî]/;
+        return null;
+    };
+    const madhahibPositions: MadhabPosition[] = (draft.madhahibPositions ?? []).slice(0, 4).map(p => {
+        const article = p.sourceLabel ? articleByLabel.get(normalizeLabel(p.sourceLabel)) : undefined;
+        const stem = madhabStem(p.madhab);
+        const backed = !!(p.foundInSource && article && stem && stem.test(article.passages.join(' ')));
+        const notInSource = articleLabels.length > 0 && !backed;
+        return {
+            madhab: p.madhab,
+            position: notInSource && p.foundInSource === false ? 'Kaynak metinde bu mezhebin görüşü geçmiyor.' : p.position,
+            source: { bookTitle: p.sourceBook?.trim() || '' },
+            ...(backed && article ? { verifiedSource: { title: article.title, url: article.url, author: article.author } } : {}),
+            ...(notInSource ? { notInSource: true } : {}),
+        };
+    });
 
     return {
         summary,
@@ -255,5 +288,6 @@ export const answerFiqhQuestion = async (question: string): Promise<FiqhResponse
         quranEvidence: chosenAyahs.map(({ a }) => a),
         hadithEvidence: finalHadiths,
         evidenceNote: draft.evidenceNote?.trim() || undefined,
+        encyclopediaSources: articles.map(a => ({ title: a.title, url: a.url, author: a.author })),
     };
 };
