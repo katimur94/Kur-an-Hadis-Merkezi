@@ -341,7 +341,7 @@ const DuaSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
             <aside className={`absolute top-0 left-0 h-full bg-white dark:bg-gray-800 shadow-lg transition-transform duration-300 ease-in-out z-30 flex flex-col ${isHistoryOpen ? 'translate-x-0' : '-translate-x-full'}`} style={{ width: '320px' }}>
                 <div className="p-4 border-b dark:border-gray-700 flex justify-between items-center">
                     <h2 className="font-bold text-lg">Geçmiş Aramalar</h2>
-                    <button onClick={() => setIsHistoryOpen(false)} className="p-1 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700"><CloseIcon /></button>
+                    <button onClick={() => setIsHistoryOpen(false)} aria-label="Geçmişi kapat" className="p-1 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700"><CloseIcon /></button>
                 </div>
                 {history.length > 0 ? (
                     <ul className="flex-1 overflow-y-auto p-2 space-y-1">
@@ -377,7 +377,7 @@ const DuaSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
             <div className="flex flex-col flex-1 h-dvh">
                 <header className="flex-shrink-0 bg-white dark:bg-gray-800 shadow-md p-4 flex justify-between items-center z-20">
                      <div className="flex items-center space-x-2">
-                        <button onClick={() => setIsHistoryOpen(true)} className="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700"><HistoryIcon className="w-5 h-5" /></button>
+                        <button onClick={() => setIsHistoryOpen(true)} aria-label="Geçmişi aç" title="Geçmiş" className="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700"><HistoryIcon className="w-5 h-5" /></button>
                         <div>
                             <h1 className="text-2xl font-bold text-gray-800 dark:text-gray-200">Dua & Zikir Arama</h1>
                             <p className="text-sm text-gray-500 dark:text-gray-400">Sünnet'ten duaları ve zikirleri bulun.</p>
