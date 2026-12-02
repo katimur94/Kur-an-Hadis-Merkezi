@@ -48,6 +48,53 @@ const isRateLimited = (ip: string): boolean => {
 // Netlify Functions akzeptieren ~6 MB Payload; etwas Puffer für Header/JSON-Overhead lassen.
 const MAX_BODY_BYTES = 5.5 * 1024 * 1024;
 
+// ---------------------------------------------------------------------------
+// TDV İslâm Ansiklopedisi (für action "tdvResearch")
+// ---------------------------------------------------------------------------
+const TDV_BASE = 'https://islamansiklopedisi.org.tr';
+const tdvSlug = (term: string) => term.toLocaleLowerCase('tr')
+    .replace(/ı/g, 'i').replace(/ş/g, 's').replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/ö/g, 'o').replace(/ü/g, 'u')
+    .replace(/â/g, 'a').replace(/î/g, 'i').replace(/û/g, 'u')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+const normUrl = (u: unknown) => String(u ?? '').trim().replace(/^http:/, 'https:').replace(/\/+$/, '');
+
+const tdvPrompt = (question: string, urls: string[]) => `Aşağıdaki TDV İslâm Ansiklopedisi sayfalarını oku (bazıları olmayabilir, onları atla):
+${urls.join('\n')}
+
+Soru: "${question}"
+
+Görev: Hanefî, Şâfiî, Mâlikî ve Hanbelî mezheplerinin bu sorudaki görüşünü SADECE okuduğun sayfa metnine dayanarak çıkar. Kendi bilgini ekleme.
+Her mezhep için:
+- "position": görüşün 1-3 cümlelik sade Türkçe özeti.
+- "quote": sayfadan o mezhebin görüşünü gösteren, kelimesi kelimesine kopyalanmış kısa bir cümle (en fazla 300 karakter).
+- "url": alıntının geçtiği sayfanın adresi (yukarıdaki listeden).
+Sayfada bir mezhebin görüşü geçmiyorsa o mezhebi listeye koyma.
+Cevabı SADECE şu biçimde JSON olarak ver, başka bir şey yazma:
+{"positions":[{"madhab":"Hanefî","position":"...","quote":"...","url":"..."}],"title":"okunan maddenin başlığı"}`;
+
+const MADHABS: [RegExp, string][] = [[/hanef/i, 'Hanefi'], [/[şs][aâ]f/i, 'Şafii'], [/m[aâ]lik/i, 'Maliki'], [/hanbel/i, 'Hanbeli']];
+
+const parseTdvPositions = (text: string, read: string[]) => {
+    const jsonText = text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1);
+    let data: any;
+    try { data = JSON.parse(jsonText); } catch { return []; }
+    const title = typeof data?.title === 'string' ? data.title.replace(/\s*-\s*TDV.*$/i, '').trim().slice(0, 80) : '';
+    const seen = new Set<string>();
+    const out: { madhab: string; position: string; quote: string; url: string; title: string }[] = [];
+    for (const p of Array.isArray(data?.positions) ? data.positions : []) {
+        const madhab = MADHABS.find(([re]) => re.test(String(p?.madhab ?? '')))?.[1];
+        const url = normUrl(p?.url);
+        const position = String(p?.position ?? '').trim().slice(0, 700);
+        const quote = String(p?.quote ?? '').trim().replace(/^["“”']+|["“”']+$/g, '').slice(0, 400);
+        // Nur übernehmen, wenn Google die genannte Seite wirklich gelesen hat und ein Zitat da ist.
+        if (!madhab || seen.has(madhab) || !position || quote.length < 20 || !read.includes(url)) continue;
+        seen.add(madhab);
+        out.push({ madhab, position, quote, url, title });
+    }
+    return out;
+};
+
 const jsonResponse = (status: number, data: unknown, extraHeaders: Record<string, string> = {}): Response =>
     new Response(JSON.stringify(data), {
         status,
@@ -133,28 +180,33 @@ export default async (req: Request, context?: { ip?: string }): Promise<Response
         }
     }
 
-    // TEST (vorläufig, wird wieder entfernt): Kann Gemini TDV-Artikel über Googles eigenen Zugang lesen?
-    if (body?.action === 'tdvProbe') {
-        const prompt = String(body.prompt ?? '').slice(0, 4000);
+    // Mezhep-Ansichten aus der TDV İslâm Ansiklopedisi: Gemini liest die Artikel über
+    // Googles eigenen Zugang ("URL-Kontext"). Unser Server ruft TDV nicht selbst ab.
+    // Prompt, Werkzeug und erlaubte Adressen legt der Server fest, nicht der Browser.
+    if (body?.action === 'tdvResearch') {
+        const question = String(body.question ?? '').slice(0, 500).trim();
+        const terms: string[] = (Array.isArray(body.terms) ? body.terms : [])
+            .filter((t: unknown) => typeof t === 'string' && t.trim()).slice(0, 2);
+        const urls = [...new Set(terms.flatMap(t => { const slug = tdvSlug(t); return slug ? [`${TDV_BASE}/${slug}--fikih`, `${TDV_BASE}/${slug}`] : []; }))].slice(0, 4);
         const model = ALLOWED_MODELS.has(body.model) ? body.model : MODEL_CANDIDATES[0];
-        if (!prompt.includes('islamansiklopedisi.org.tr')) return jsonResponse(400, { error: 'bad prompt', probe: 2 }, corsHeaders);
-        const tools: any[] = [];
-        if (body.tools !== 'search') tools.push({ urlContext: {} });
-        if (body.tools !== 'url') tools.push({ googleSearch: {} });
-        const t0 = Date.now();
+        if (!question || !urls.length) return jsonResponse(200, { positions: [], read: [] }, corsHeaders);
         try {
             const response: any = await Promise.race([
-                ai.models.generateContent({ model, contents: prompt, config: { tools, maxOutputTokens: 2048, thinkingConfig: { thinkingLevel: 'low' } } as any }),
-                new Promise<never>((_, reject) => setTimeout(() => reject(new Error('PROXY_TIMEOUT')), REQUEST_TIMEOUT_MS)),
+                ai.models.generateContent({
+                    model,
+                    contents: tdvPrompt(question, urls),
+                    config: { tools: [{ urlContext: {} }], maxOutputTokens: 2048, temperature: 0.1, thinkingConfig: { thinkingLevel: 'low' } } as any,
+                }),
+                new Promise<never>((_, reject) => setTimeout(() => reject(new Error('PROXY_TIMEOUT')), 22_000)),
             ]);
-            const cand = response.candidates?.[0] ?? {};
-            return jsonResponse(200, {
-                ms: Date.now() - t0, model, text: response.text ?? '',
-                urlContext: cand.urlContextMetadata ?? null,
-                grounding: cand.groundingMetadata ? { queries: cand.groundingMetadata.webSearchQueries, chunks: cand.groundingMetadata.groundingChunks?.map((c: any) => c.web) } : null,
-            }, corsHeaders);
+            const meta: any[] = response.candidates?.[0]?.urlContextMetadata?.urlMetadata ?? [];
+            const read = meta
+                .filter(m => /SUCCESS/.test(String(m?.urlRetrievalStatus)) && urls.includes(normUrl(m?.retrievedUrl)))
+                .map(m => normUrl(m.retrievedUrl));
+            return jsonResponse(200, { positions: parseTdvPositions(response.text ?? '', read), read }, corsHeaders);
         } catch (err: any) {
-            return jsonResponse(502, { ms: Date.now() - t0, model, error: String(err?.message ?? err).slice(0, 800) }, corsHeaders);
+            console.warn('[gemini fn] tdvResearch failed', err?.message ?? err);
+            return jsonResponse(200, { positions: [], read: [], failed: true }, corsHeaders);
         }
     }
 

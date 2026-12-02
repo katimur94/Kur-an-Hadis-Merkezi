@@ -136,6 +136,8 @@ export interface MadhabPosition {
     madhab: string;
     position: string;
     source: FiqhSourceInfo;
+    /** Gesetzt, wenn die Ansicht aus einem gelesenen TDV-Artikel stammt (mit wörtlichem Zitat). */
+    tdvSource?: { title: string; url: string; quote: string };
 }
 
 export interface FiqhHadith {

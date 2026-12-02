@@ -4,7 +4,7 @@
 // 3. KI wählt nur aus diesen Kandidaten aus (und schreibt bei Fıkıh eine Erklärung,
 //    die sich auf die Belege bezieht). Hadis- und Ayet-Texte schreibt die KI nie.
 
-import { getGeminiClient, getGeminiModel } from './geminiClient';
+import { getGeminiClient, getGeminiModel, researchTdv } from './geminiClient';
 import { Type } from './schemaType';
 import {
     searchHadithCandidates, fetchVerifiedHadith, fetchVerifiedAyah, settleAll, parseAyahRef,
@@ -182,6 +182,8 @@ const FIQH_SYSTEM = `Sen dört Sünni mezhebi (Hanefi, Şafii, Maliki, Hanbeli) 
 
 export const answerFiqhQuestion = async (question: string): Promise<FiqhResponse> => {
     const plan = await planSearch(question, true);
+    // Läuft parallel zum Rest: KI liest die TDV-Artikel und zieht die Mezhep-Ansichten mit Zitat heraus.
+    const tdvPromise = researchTdv(question, plan.tdvTerms ?? []);
 
     const [hadithResult, ayahs] = await Promise.all([
         searchHadithCandidates(plan.keywords, { limit: 14 }).catch(() => ({ total: 0, candidates: [] as HadithCandidate[] })),
@@ -247,11 +249,28 @@ export const answerFiqhQuestion = async (question: string): Promise<FiqhResponse
         return mapped ? ` [${mapped}]` : '';
     });
 
-    const madhahibPositions: MadhabPosition[] = (draft.madhahibPositions ?? []).slice(0, 4).map(p => ({
+    const aiPositions: MadhabPosition[] = (draft.madhahibPositions ?? []).slice(0, 4).map(p => ({
         madhab: p.madhab,
         position: p.position,
         source: { bookTitle: p.sourceBook?.trim() || '' },
     }));
+    // Gelesene TDV-Ansichten haben Vorrang; fehlende Mezhepler bleiben als ungeprüfte KI-Zusammenfassung.
+    const tdv = await tdvPromise;
+    const madhabKey = (m: string) => m.toLocaleLowerCase('tr').replace(/[âî]/g, c => (c === 'â' ? 'a' : 'i')).replace(/ş/g, 's').slice(0, 4);
+    const tdvByKey = new Map(tdv.map(t => [madhabKey(t.madhab), t]));
+    const madhabOrder = ['hane', 'safi', 'mali', 'hanb'];
+    const keys = [...new Set([...madhabOrder.filter(k => tdvByKey.has(k) || aiPositions.some(p => madhabKey(p.madhab) === k)), ...aiPositions.map(p => madhabKey(p.madhab))])];
+    const madhahibPositions: MadhabPosition[] = keys.slice(0, 4).flatMap(k => {
+        const t = tdvByKey.get(k);
+        const aiPos = aiPositions.find(p => madhabKey(p.madhab) === k);
+        if (t) return [{
+            madhab: aiPos?.madhab ?? t.madhab,
+            position: t.position,
+            source: aiPos?.source ?? { bookTitle: '' },
+            tdvSource: { title: t.title || 'TDV İslâm Ansiklopedisi', url: t.url, quote: t.quote },
+        }];
+        return aiPos ? [aiPos] : [];
+    });
 
     return {
         summary,

@@ -232,6 +232,7 @@ const FiqhChat: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
             response.madhahibPositions.forEach(p => {
                 const sourceParts = [p.source?.bookTitle, p.source?.author, p.source?.volume ? `Cilt ${p.source.volume}` : null, p.source?.pageNumber ? `Sayfa ${p.source.pageNumber}` : null].filter(Boolean);
                 textToCopy += `- ${p.madhab} Mezhebi: ${p.position}\n`;
+                if (p.tdvSource) textToCopy += `  (TDV İslâm Ansiklopedisi, "${p.tdvSource.title}": "${p.tdvSource.quote}" – ${p.tdvSource.url})\n`;
                 if (sourceParts.length) textToCopy += `  (Temel eser: ${sourceParts.join(', ')})\n`;
                 textToCopy += '\n';
             });
@@ -524,10 +525,12 @@ const FiqhChat: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
                                         <section>
                                             <h2 className="text-xl font-bold text-teal-600 dark:text-teal-400 mb-1">Mezheplerin Görüşleri</h2>
                                             <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
-                                                Yapay zekâ özeti: mezhep kitaplarından sayfa sayfa doğrulanmamıştır.
+                                                {msg.content.madhahibPositions.some(p => p.tdvSource)
+                                                    ? 'Yeşil işaretli görüşleri yapay zekâ TDV İslâm Ansiklopedisi maddesini okuyarak özetledi; alıntıyı ve bağlantıyı kontrol edebilirsiniz. Turuncu olanlar doğrulanmamış yapay zekâ özetidir.'
+                                                    : 'Yapay zekâ özeti: kaynakla doğrulanamadı.'}
                                                 {(msg.content.encyclopediaLinks?.length ?? 0) > 0 && (
                                                     <>
-                                                        {' '}Güvenilir kaynakta kontrol edin:{' '}
+                                                        {' '}Ayrıca bakınız:{' '}
                                                         {msg.content.encyclopediaLinks!.map((l, li) => (
                                                             <React.Fragment key={l.url}>
                                                                 {li > 0 && ', '}
@@ -539,12 +542,24 @@ const FiqhChat: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
                                             </p>
                                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                                 {msg.content.madhahibPositions.map((item, i) => (
-                                                    <div key={i} className="p-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg border-l-4 border-amber-500 flex flex-col justify-between">
+                                                    <div key={i} className={`p-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg border-l-4 ${item.tdvSource ? 'border-emerald-500' : 'border-amber-500'} flex flex-col justify-between`}>
                                                         <div>
                                                             <h3 className="font-semibold text-gray-800 dark:text-gray-200">{item.madhab} Mezhebi</h3>
+                                                            {item.tdvSource ? (
+                                                                <a href={item.tdvSource.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 mt-1 min-h-8 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline">
+                                                                    ✓ TDV İslâm Ansiklopedisi, “{item.tdvSource.title}” ↗
+                                                                </a>
+                                                            ) : (
+                                                                <span className="inline-block mt-1 text-xs font-semibold text-amber-700 dark:text-amber-400">⚠ Doğrulanmamış yapay zekâ özeti</span>
+                                                            )}
                                                             <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
                                                                 <HighlightableText>{item.position}</HighlightableText>
                                                             </p>
+                                                            {item.tdvSource?.quote && (
+                                                                <blockquote className="mt-2 pl-3 border-l-2 border-emerald-300 dark:border-emerald-700 text-xs italic text-gray-500 dark:text-gray-400">
+                                                                    “{item.tdvSource.quote}”
+                                                                </blockquote>
+                                                            )}
                                                         </div>
                                                         {item.source?.bookTitle && (
                                                             <div className="text-right mt-3 pt-2 border-t border-gray-200 dark:border-gray-600">

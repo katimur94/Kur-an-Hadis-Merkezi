@@ -148,3 +148,32 @@ export const resetGeminiModelCache = (): void => {
         localStorage.removeItem(CACHE_TS_KEY);
     } catch { /* ignore */ }
 };
+
+export interface TdvPosition { madhab: string; position: string; quote: string; url: string; title: string }
+
+/**
+ * Lässt Gemini die passenden Artikel der TDV İslâm Ansiklopedisi lesen (über Googles
+ * eigenen Zugang) und die Mezhep-Ansichten mit wörtlichem Zitat herausziehen.
+ * Fehler sind nicht schlimm: dann bleibt es bei der ungeprüften Zusammenfassung.
+ */
+export const researchTdv = async (question: string, terms: string[]): Promise<TdvPosition[]> => {
+    if (!terms.length) return [];
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25_000);
+    try {
+        const model = await getGeminiModel();
+        const res = await fetch(PROXY_ENDPOINT, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'tdvResearch', model, question, terms }),
+            signal: controller.signal,
+        });
+        if (!res.ok) return [];
+        const data = await res.json();
+        return Array.isArray(data?.positions) ? data.positions as TdvPosition[] : [];
+    } catch {
+        return [];
+    } finally {
+        clearTimeout(timer);
+    }
+};
