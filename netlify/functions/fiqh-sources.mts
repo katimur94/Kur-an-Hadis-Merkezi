@@ -175,14 +175,16 @@ export default async (req: Request, context: { ip?: string }) => {
         .filter((t: unknown) => typeof t === 'string').slice(0, 20).map((t: string) => t.slice(0, 40));
     if (!terms.length) return Response.json({ articles: [] });
 
-    const found = await Promise.all(terms.map(t => findArticle(t).catch(() => null)));
+    const problems: string[] = [];
+    const found = await Promise.all(terms.map(t => findArticle(t).catch((err) => { problems.push(`search ${t}: ${err?.message ?? err}`); return null; })));
+    if (found.every(f => !f)) console.warn('[fiqh-sources] no article', terms, problems);
     const unique = [...new Map(found.filter((h): h is TitleHit => !!h).map(h => [h.slug, h])).values()].slice(0, MAX_ARTICLES);
-    const articles = await Promise.all(unique.map(h => loadArticle(h.slug, h.title).catch(() => null)));
+    const articles = await Promise.all(unique.map(h => loadArticle(h.slug, h.title).catch((err) => { problems.push(`article ${h.slug}: ${err?.message ?? err}`); return null; })));
 
     const result = articles
         .filter((a): a is Article => !!a && a.paragraphs.length > 0)
         .map(a => ({ title: a.title, url: a.url, author: a.author, passages: selectPassages(a.paragraphs, [...keywords, ...terms]) }))
         .filter(a => a.passages.length > 0);
 
-    return Response.json({ articles: result }, { headers: { 'Cache-Control': 'no-store' } });
+    return Response.json({ articles: result, ...(body?.debug ? { problems, picked: unique.map(u => u.slug) } : {}) }, { headers: { 'Cache-Control': 'no-store' } });
 };
