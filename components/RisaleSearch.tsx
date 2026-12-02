@@ -1,6 +1,6 @@
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Type } from "@google/genai";
+import { Type } from "../services/schemaType";
 import { getGeminiClient, getGeminiModel } from '../services/geminiClient';
 import * as htmlToImage from 'html-to-image';
 import * as pako from 'pako';
@@ -702,7 +702,8 @@ Cevabını mutlaka JSON formatında döndür. Eğer konuyla ilgili bir cevap bul
                                     {/* Disclaimer */}
                                     <div className="!mt-8 flex items-start space-x-3 p-3 text-sm text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/40 rounded-lg border border-amber-200 dark:border-amber-900/60 exclude-from-download">
                                         <InfoIcon className="w-5 h-5 flex-shrink-0 mt-0.5"/>
-                                        <p>Bu, yapay zeka tarafından üretilmiş bir özettir. Sunulan kaynakları ve alimlerin eserlerini bizzat araştırmanız tavsiye edilir.</p>
+                                        <p>Bu, yapay zekâ tarafından üretilmiş bir özettir. <strong>Alıntılar ve sayfa bilgileri doğrulanmamıştır</strong>; aynen kelimesi kelimesine Risale-i Nur'da geçmeyebilir. Metni{' '}
+                                            <a className="underline font-semibold" target="_blank" rel="noopener noreferrer" href={`https://www.google.com/search?q=${encodeURIComponent('site:erisale.com ' + (typeof messages[index - 1]?.content === 'string' ? messages[index - 1].content as string : ''))}`}>erisale.com'da arayın ↗</a>.</p>
                                     </div>
                                 </div>
                             )}

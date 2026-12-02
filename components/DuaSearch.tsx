@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Type } from "@google/genai";
+import { Type } from "../services/schemaType";
 import { getGeminiClient, getGeminiModel } from '../services/geminiClient';
 import * as htmlToImage from 'html-to-image';
 import * as pako from 'pako';
@@ -409,7 +409,8 @@ const DuaSearch: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
 
                                     {msg.content.sources?.length > 0 && (
                                         <section>
-                                            <h3 className="font-semibold text-teal-600 dark:text-teal-400 mb-2">Kaynaklar:</h3>
+                                            <h3 className="font-semibold text-teal-600 dark:text-teal-400 mb-1">Kaynaklar:</h3>
+                                            <p className="text-xs text-amber-700 dark:text-amber-400 mb-2">⚠ Bu kaynaklar yapay zekâ tarafından yazılmıştır ve doğrulanmamıştır. Hadis kaynaklarını "Hadis Ara" bölümünden kontrol edebilirsiniz.</p>
                                             <div className="space-y-3">
                                                 {msg.content.sources.map((source, i) => (
                                                     <div key={i} className="p-3 border border-gray-200 dark:border-gray-700 rounded-lg text-sm">

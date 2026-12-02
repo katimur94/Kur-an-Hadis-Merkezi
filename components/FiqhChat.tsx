@@ -1,11 +1,13 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Type } from "@google/genai";
-import { getGeminiClient, getGeminiModel } from '../services/geminiClient';
 import * as htmlToImage from 'html-to-image';
 import * as pako from 'pako';
 import type { FiqhResponse, FiqhSourceInfo } from '../types';
 import Spinner from './Spinner';
 import { HighlightableText } from './Lugat';
+import { answerFiqhQuestion } from '../services/verifiedSearch';
+import { diyanetSearchUrl } from '../services/hadithService';
+import { VerifiedHadithCard, VerifiedAyahCard, LegacyWarning, hadithToPlainText, ayahToPlainText } from './EvidenceCards';
+import { CitedText } from './CitedText';
 
 // --- ICONS ---
 const HomeIcon: React.FC<{ className?: string }> = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className || "w-6 h-6"}><path strokeLinecap="round" strokeLinejoin="round" d="m2.25 12 8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h7.5" /></svg>);
@@ -80,7 +82,7 @@ const FiqhSourceDetailModal: React.FC<{ sourceInfo: FiqhSourceInfo; onClose: () 
     );
 };
 
-const StructuredSummary: React.FC<{ text: string }> = ({ text }) => {
+const StructuredSummary: React.FC<{ text: string; anchorPrefix?: string }> = ({ text, anchorPrefix }) => {
     const [openIndex, setOpenIndex] = useState<number | null>(null);
 
     const parseSummary = (text: string) => {
@@ -113,7 +115,7 @@ const StructuredSummary: React.FC<{ text: string }> = ({ text }) => {
     const structuredData = parseSummary(text);
 
     if (!structuredData) {
-        return <p className="text-gray-700 dark:text-gray-300 leading-relaxed"><HighlightableText>{text}</HighlightableText></p>;
+        return <CitedText text={text} anchorPrefix={anchorPrefix} />;
     }
 
     const toggleItem = (index: number) => {
@@ -122,7 +124,7 @@ const StructuredSummary: React.FC<{ text: string }> = ({ text }) => {
 
     return (
         <div>
-            {structuredData.intro && <p className="text-gray-700 dark:text-gray-300 leading-relaxed mb-4"><HighlightableText>{structuredData.intro}</HighlightableText></p>}
+            {structuredData.intro && <div className="mb-4"><CitedText text={structuredData.intro} anchorPrefix={anchorPrefix} /></div>}
             <div className="space-y-2">
                 {structuredData.items.map((item, index) => (
                     <div key={index} className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
@@ -130,12 +132,12 @@ const StructuredSummary: React.FC<{ text: string }> = ({ text }) => {
                             onClick={() => toggleItem(index)}
                             className="w-full flex justify-between items-center text-left p-4 font-semibold text-lg text-gray-800 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700/50"
                         >
-                            <span>{item.title}</span>
+                            <span>{item.title.replace(/\s?\[[AH]\d+\]/g, '')}</span>
                             <AccordionIcon isOpen={openIndex === index} />
                         </button>
                         {openIndex === index && (
                             <div className="p-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800">
-                                <p className="text-gray-700 dark:text-gray-300 leading-relaxed whitespace-pre-wrap"><HighlightableText>{item.content}</HighlightableText></p>
+                                <CitedText text={item.content} anchorPrefix={anchorPrefix} />
                             </div>
                         )}
                     </div>
@@ -166,7 +168,6 @@ const FiqhChat: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
 
     const chatContainerRef = useRef<HTMLDivElement>(null);
     const responseCardRefs = useRef<(HTMLDivElement | null)[]>([]);
-    const ai = getGeminiClient();
 
     const showNotification = (message: string, type: 'success' | 'error' = 'success') => {
         setNotification({ message, type });
@@ -229,13 +230,23 @@ const FiqhChat: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
         if (response.madhahibPositions?.length > 0) {
             textToCopy += "Mezheplerin Görüşleri:\n";
             response.madhahibPositions.forEach(p => {
-                const sourceParts = [p.source.bookTitle, p.source.author, p.source.volume ? `Cilt ${p.source.volume}` : null, p.source.pageNumber ? `Sayfa ${p.source.pageNumber}` : null].filter(Boolean);
+                const sourceParts = [p.source?.bookTitle, p.source?.author, p.source?.volume ? `Cilt ${p.source.volume}` : null, p.source?.pageNumber ? `Sayfa ${p.source.pageNumber}` : null].filter(Boolean);
                 textToCopy += `- ${p.madhab} Mezhebi: ${p.position}\n`;
-                textToCopy += `  (Kaynak: ${sourceParts.join(', ')})\n\n`;
+                if (sourceParts.length) textToCopy += `  (Temel eser: ${sourceParts.join(', ')})\n`;
+                textToCopy += '\n';
             });
         }
 
-        if (response.relevantHadiths?.length > 0) {
+        if (response.quranEvidence?.length) {
+            textToCopy += "Kur'an'dan Deliller:\n";
+            response.quranEvidence.forEach((a, i) => { textToCopy += `[Ayet ${i + 1}] ${ayahToPlainText(a)}\n\n`; });
+        }
+        if (response.hadithEvidence?.length) {
+            textToCopy += "Hadislerden Deliller:\n";
+            response.hadithEvidence.forEach((h, i) => { textToCopy += `[Hadis ${i + 1}] ${hadithToPlainText(h)}\n\n`; });
+        }
+
+        if (response.relevantHadiths && response.relevantHadiths.length > 0) {
             textToCopy += "İlgili Hadisler:\n";
             response.relevantHadiths.forEach(h => {
                 textToCopy += `${h.arabicText}\n`;
@@ -244,7 +255,7 @@ const FiqhChat: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
             });
         }
 
-        if (response.relevantQuranVerses?.length > 0) {
+        if (response.relevantQuranVerses && response.relevantQuranVerses.length > 0) {
             textToCopy += "İlgili Kur'an Ayetleri:\n";
             response.relevantQuranVerses.forEach(v => {
                 textToCopy += `${v.arabicText}\n`;
@@ -290,89 +301,8 @@ const FiqhChat: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
         setError(null);
 
         try {
-            if (!ai) {
-                throw new Error("Google Gemini API anahtarı yapılandırılmamış (VITE_API_KEY).");
-            }
-            const response = await ai.models.generateContent({
-                model: await getGeminiModel(),
-                contents: prompt,
-                config: {
-                    systemInstruction: `Sen, dört Sünni mezhep (Hanefi, Şafii, Maliki, Hanbeli) konusunda uzmanlaşmış bir Fıkıh alimisin. Kullanıcının fıkhi sorularını yanıtlarken, aşağıdaki yapıya harfiyen uymalısın VE TÜM BÖLÜMLERİ DOLDURMALISIN:
-
-**ÖZEL KURAL:** Kullanıcının sorusu, İslam'ın temel direklerini, şartlarını, farzlarını veya rükünlerini (örneğin: İslam'ın şartları, imanın şartları, namazın şartları, abdestin farzları gibi) listeleyen bir cevap gerektiriyorsa, 'summary' alanını özel bir formatta oluşturmalısın:
-1.  Kısa bir giriş paragrafı yaz.
-2.  Ardından, her bir şartı veya prensibi **ayrıntılı olarak açıklayan**, numaralandırılmış bir liste sun. Her maddenin başlığını kalın (markdown: **) olarak işaretle (örn: "1. **Kelime-i Şehadet Getirmek**").
-3.  Her maddenin altına, o prensibin ne anlama geldiğini, nasıl uygulandığını ve önemini detaylıca açıkla. Bu açıklamalar kapsamlı ve eğitici olmalıdır.
-
-**GENEL YAPI:**
-1.  **summary**: Sorunun cevabını net, kısa ve anlaşılır bir şekilde özetle. (Yukarıdaki ÖZEL KURAL'a dikkat et).
-2.  **madhahibPositions**: Dört büyük mezhebin konu hakkındaki görüşlerini ayrı ayrı belirt. Her görüş için, bu bilginin alındığı temel fıkıh eserini kaynak olarak göstermelisin. Kaynak bilgisi; eserin adı, yazarı, cilt ve sayfa numarasını içermelidir.
-3.  **relevantHadiths**: Konuyla doğrudan ilgili en fazla 2-3 adet sahih hadis sun. Her hadis için Arapça metnini, Türkçe tercümesini, tam kaynağını (örn: 'Sahih-i Buhari, Oruç, 2') ve sıhhat durumunu ('Sahih', 'Hasan' vb.) belirt.
-4.  **relevantQuranVerses**: Konuyla ilgili ayetler varsa, Arapça metni, Türkçe meali ve referansı (örn: 'Bakara, 183') ile birlikte sun.
-Cevabın her zaman bu yapılandırılmış formatta ve JSON olarak dönmelidir. Eğer bir bölüm için (hadis, ayet, mezhep görüşü) bilgi bulamazsan, o bölüm için boş bir dizi [] döndür, ama anahtarı (key) asla yanıttan çıkarma.`,
-                    responseMimeType: "application/json",
-                    responseSchema: {
-                        type: Type.OBJECT,
-                        properties: {
-                            summary: { type: Type.STRING, description: "Sorunun cevabının net, kısa ve anlaşılır özeti." },
-                            madhahibPositions: {
-                                type: Type.ARRAY,
-                                description: "Dört Sünni mezhebin konu hakkındaki kaynaklı görüşleri.",
-                                items: {
-                                    type: Type.OBJECT,
-                                    properties: {
-                                        madhab: { type: Type.STRING, description: "Mezhebin adı (Hanefi, Şafii, Maliki, Hanbeli)." },
-                                        position: { type: Type.STRING, description: "Mezhebin konu hakkındaki görüşü veya hükmü." },
-                                        source: {
-                                            type: Type.OBJECT,
-                                            description: "Görüşün alındığı fıkıh kaynağı.",
-                                            properties: {
-                                                bookTitle: { type: Type.STRING, description: "Eserin adı (örn: el-Mebsut)." },
-                                                author: { type: Type.STRING, description: "Eserin yazarı (örn: İmam Serahsi)." },
-                                                volume: { type: Type.STRING, description: "Cilt numarası (varsa)." },
-                                                pageNumber: { type: Type.STRING, description: "Sayfa numarası (varsa)." }
-                                            },
-                                            required: ['bookTitle']
-                                        }
-                                    },
-                                    required: ['madhab', 'position', 'source']
-                                }
-                            },
-                            relevantHadiths: {
-                                type: Type.ARRAY,
-                                description: "Konuyla ilgili delil niteliğindeki hadisler.",
-                                items: {
-                                    type: Type.OBJECT,
-                                    properties: {
-                                        arabicText: { type: Type.STRING, description: "Hadisin orijinal Arapça metni." },
-                                        turkishText: { type: Type.STRING, description: "Hadisin tam Türkçe çevirisi." },
-                                        source: { type: Type.STRING, description: "Hadisin kaynağı (örn: Sahih-i Buhari, Oruç, 2)." },
-                                        authenticity: { type: Type.STRING, description: "Hadisin sıhhat durumu (Sahih, Hasan, Zayıf, Mevzu)." }
-                                    },
-                                    required: ['arabicText', 'turkishText', 'source', 'authenticity']
-                                }
-                            },
-                            relevantQuranVerses: {
-                                type: Type.ARRAY,
-                                description: "Konuyla ilgili Kur'an ayetleri.",
-                                items: {
-                                    type: Type.OBJECT,
-                                    properties: {
-                                        arabicText: { type: Type.STRING, description: "Ayetin orijinal Arapça metni." },
-                                        turkishText: { type: Type.STRING, description: "Ayetin Türkçe meali." },
-                                        reference: { type: Type.STRING, description: "Ayetin referansı (örn: Bakara, 183)." }
-                                    },
-                                    required: ['arabicText', 'turkishText', 'reference']
-                                }
-                            }
-                        },
-                        required: ['summary', 'madhahibPositions', 'relevantHadiths', 'relevantQuranVerses']
-                    }
-                }
-            });
-
-            const jsonString = response.text.trim();
-            const aiResponse: FiqhResponse = JSON.parse(jsonString);
+            // Belege (Ayet + Hadis) kommen aus echten Datenbanken; die KI erklärt nur.
+            const aiResponse: FiqhResponse = await answerFiqhQuestion(prompt);
             const newAiMessage: Message = { role: 'model', content: aiResponse };
             setMessages(prev => [...prev, newAiMessage]);
 
@@ -386,7 +316,8 @@ Cevabın her zaman bu yapılandırılmış formatta ve JSON olarak dönmelidir. 
 
         } catch (err) {
             console.error("AI Error:", err);
-            setError("Yapay zekadan cevap alınırken bir hata oluştu. Lütfen sorunuzu daha net ifade ederek tekrar deneyin.");
+            const message = err instanceof Error && err.message ? err.message : '';
+            setError(`Cevap alınırken bir hata oluştu. ${message} Lütfen tekrar deneyin.`.replace(/\s+/g, ' ').trim());
         } finally {
             setIsLoading(false);
         }
@@ -495,7 +426,7 @@ Cevabın her zaman bu yapılandırılmış formatta ve JSON olarak dönmelidir. 
                                         <button onClick={() => handleHistoryItemClick(item)} className="flex-1 text-left p-2.5 text-sm truncate" title={item.customTitle || item.question}>
                                             {item.customTitle || item.question}
                                         </button>
-                                        <div className="flex items-center space-x-1 pr-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                                        <div className="flex items-center space-x-1 pr-2 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100 transition-opacity">
                                             <button onClick={(e) => handleEditHistoryItem(e, item)} title="Yeniden Adlandır" className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-600"><EditIcon className="w-4 h-4 text-gray-500" /></button>
                                             <button onClick={(e) => handleShareHistoryItem(e, item)} title="Paylaş" className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-600" disabled={sharingId === item.id}>
                                                 {sharingId === item.id ? <MiniSpinner /> : <ShareIcon className="w-4 h-4 text-gray-500" />}
@@ -529,8 +460,8 @@ Cevabın her zaman bu yapılandırılmış formatta ve JSON olarak dönmelidir. 
                             <HistoryIcon className="w-5 h-5" />
                         </button>
                         <div>
-                            <h1 className="text-2xl font-bold text-gray-800 dark:text-gray-200">Fıkıh Soru & Cevap</h1>
-                            <p className="text-sm text-gray-500 dark:text-gray-400">Dört mezhebe göre kaynaklı cevaplar alın.</p>
+                            <h1 className="text-lg sm:text-2xl font-bold text-gray-800 dark:text-gray-200">Fıkıh Soru & Cevap</h1>
+                            <p className="hidden sm:block text-sm text-gray-500 dark:text-gray-400">Ayet ve hadis delilleriyle, dört mezhebe göre</p>
                         </div>
                     </div>
                     <button onClick={onGoHome} className="flex items-center space-x-2 px-4 py-2 rounded-md text-sm font-medium bg-white dark:bg-gray-700 shadow-sm hover:bg-gray-100 dark:hover:bg-gray-600">
@@ -577,13 +508,17 @@ Cevabın her zaman bu yapılandırılmış formatta ve JSON olarak dönmelidir. 
                                     {/* Summary */}
                                     <section>
                                         <h2 className="text-xl font-bold text-teal-600 dark:text-teal-400 mb-2">Özet</h2>
-                                        <StructuredSummary text={msg.content.summary} />
+                                        <StructuredSummary text={msg.content.summary} anchorPrefix={`ev-${index}`} />
+                                        {msg.content.evidenceNote && (
+                                            <p className="mt-3 p-3 text-sm rounded-lg bg-amber-50 dark:bg-amber-900/30 text-amber-900 dark:text-amber-200">{msg.content.evidenceNote}</p>
+                                        )}
                                     </section>
 
                                     {/* Madhahib */}
                                     {msg.content.madhahibPositions?.length > 0 && (
                                         <section>
-                                            <h2 className="text-xl font-bold text-teal-600 dark:text-teal-400 mb-3">Mezheplerin Görüşleri</h2>
+                                            <h2 className="text-xl font-bold text-teal-600 dark:text-teal-400 mb-1">Mezheplerin Görüşleri</h2>
+                                            <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">Yapay zekâ özeti: mezhep kitaplarından sayfa sayfa doğrulanmamıştır.</p>
                                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                                 {msg.content.madhahibPositions.map((item, i) => (
                                                     <div key={i} className="p-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg border-l-4 border-amber-500 flex flex-col justify-between">
@@ -593,13 +528,13 @@ Cevabın her zaman bu yapılandırılmış formatta ve JSON olarak dönmelidir. 
                                                                 <HighlightableText>{item.position}</HighlightableText>
                                                             </p>
                                                         </div>
-                                                        {item.source && (
+                                                        {item.source?.bookTitle && (
                                                             <div className="text-right mt-3 pt-2 border-t border-gray-200 dark:border-gray-600">
                                                                 <button
                                                                     onClick={() => setFiqhSourceModalData(item.source)}
                                                                     className="inline-block px-3 py-1 text-xs font-semibold text-amber-700 dark:text-amber-400 bg-amber-100 dark:bg-amber-900/50 rounded-full hover:bg-amber-200 dark:hover:bg-amber-900 transition-colors"
                                                                 >
-                                                                    Kaynak: {item.source.bookTitle}
+                                                                    Temel eser: {item.source.bookTitle}
                                                                 </button>
                                                             </div>
                                                         )}
@@ -609,12 +544,49 @@ Cevabın her zaman bu yapılandırılmış formatta ve JSON olarak dönmelidir. 
                                         </section>
                                     )}
 
+                                    {msg.content.verified ? (
+                                        <>
+                                            {(msg.content.quranEvidence?.length ?? 0) > 0 && (
+                                                <section>
+                                                    <h2 className="text-xl font-bold text-teal-600 dark:text-teal-400 mb-3">Kur'an'dan Deliller</h2>
+                                                    <div className="space-y-4">
+                                                        {msg.content.quranEvidence!.map((a, i) => (
+                                                            <VerifiedAyahCard key={a.ref} ayah={a} label={`Ayet ${i + 1}`} id={`ev-${index}-A${i + 1}`} />
+                                                        ))}
+                                                    </div>
+                                                </section>
+                                            )}
+                                            {(msg.content.hadithEvidence?.length ?? 0) > 0 && (
+                                                <section>
+                                                    <h2 className="text-xl font-bold text-teal-600 dark:text-teal-400 mb-3">Hadislerden Deliller</h2>
+                                                    <div className="space-y-4">
+                                                        {msg.content.hadithEvidence!.map((h, i) => (
+                                                            <VerifiedHadithCard key={h.id} hadith={h} label={`Hadis ${i + 1}`} id={`ev-${index}-H${i + 1}`} />
+                                                        ))}
+                                                    </div>
+                                                </section>
+                                            )}
+                                            {!msg.content.quranEvidence?.length && !msg.content.hadithEvidence?.length && (
+                                                <p className="p-3 text-sm rounded-lg bg-amber-50 dark:bg-amber-900/30 text-amber-900 dark:text-amber-200">Bu soru için veri tabanında doğrudan bir ayet veya hadis delili bulunamadı. Yukarıdaki açıklamayı dikkatle değerlendirin.</p>
+                                            )}
+                                            <a
+                                                href={diyanetSearchUrl(typeof messages[index - 1]?.content === 'string' ? messages[index - 1].content as string : '')}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="exclude-from-download inline-flex items-center min-h-11 px-4 rounded-lg text-sm font-semibold bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200 hover:bg-gray-200"
+                                            >
+                                                Diyanet Din İşleri Yüksek Kurulu'nda bu konuyu ara ↗
+                                            </a>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <LegacyWarning />
                                     {/* Hadiths */}
-                                    {msg.content.relevantHadiths?.length > 0 && (
+                                    {(msg.content.relevantHadiths?.length ?? 0) > 0 && (
                                         <section>
                                             <h2 className="text-xl font-bold text-teal-600 dark:text-teal-400 mb-3">İlgili Hadisler</h2>
                                             <div className="space-y-4">
-                                                {msg.content.relevantHadiths.map((hadith, i) => (
+                                                {msg.content.relevantHadiths!.map((hadith, i) => (
                                                     <div key={i} className="p-4 border border-gray-200 dark:border-gray-700 rounded-lg">
                                                         <p dir="rtl" className="font-amiri text-lg text-right leading-relaxed mb-2">{hadith.arabicText}</p>
                                                         <p className="text-gray-600 dark:text-gray-400 italic mb-3">
@@ -631,11 +603,11 @@ Cevabın her zaman bu yapılandırılmış formatta ve JSON olarak dönmelidir. 
                                     )}
 
                                     {/* Quran Verses */}
-                                    {msg.content.relevantQuranVerses?.length > 0 && (
+                                    {(msg.content.relevantQuranVerses?.length ?? 0) > 0 && (
                                         <section>
                                             <h2 className="text-xl font-bold text-teal-600 dark:text-teal-400 mb-3">İlgili Kur'an Ayetleri</h2>
                                             <div className="space-y-4">
-                                                {msg.content.relevantQuranVerses.map((verse, i) => (
+                                                {msg.content.relevantQuranVerses!.map((verse, i) => (
                                                     <div key={i} className="p-4 border border-gray-200 dark:border-gray-700 rounded-lg">
                                                         <p dir="rtl" className="font-amiri text-lg text-right leading-relaxed mb-2">{verse.arabicText}</p>
                                                         <p className="text-gray-600 dark:text-gray-400 italic mb-3">
@@ -650,10 +622,12 @@ Cevabın her zaman bu yapılandırılmış formatta ve JSON olarak dönmelidir. 
                                         </section>
                                     )}
 
+                                        </>
+                                    )}
                                     {/* Disclaimer */}
                                     <div className="!mt-8 flex items-start space-x-3 p-3 text-sm text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/40 rounded-lg border border-amber-200 dark:border-amber-900/60 exclude-from-download">
                                         <InfoIcon className="w-5 h-5 flex-shrink-0 mt-0.5" />
-                                        <p>Bu, yapay zeka tarafından üretilmiş bir özettir. Dini konularda nihai bir karar vermeden önce sunulan kaynakları ve alimlerin eserlerini bizzat araştırmanız tavsiye edilir.</p>
+                                        <p>Ayet ve hadis metinleri veri tabanından alınmıştır; özet ve mezhep görüşleri ise yapay zekâ tarafından yazılmıştır. Dinî bir konuda karar vermeden önce delilleri kaynağında okuyun ve bir hocaya ya da Diyanet'e danışın.</p>
                                     </div>
                                 </div>
                             )}

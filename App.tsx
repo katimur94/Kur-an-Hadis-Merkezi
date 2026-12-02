@@ -14,7 +14,9 @@ import Zikirmatik from './components/Zikirmatik';
 import IlmiArastirma from './components/IlmiArastirma';
 import { LugatContextProvider } from './components/Lugat';
 import { getAyahDetails } from './services/api';
-import { Type } from "@google/genai";
+import { Type } from './services/schemaType';
+import { fetchVerifiedAyah, fetchVerifiedHadith } from './services/hadithService';
+import type { VerifiedHadith } from './types';
 import { getGeminiClient, getGeminiModel } from './services/geminiClient';
 import Spinner from './components/Spinner';
 import MoodAyahModal from './components/MoodAyahModal';
@@ -33,8 +35,23 @@ interface PrayerData {
     timeRemaining: string;
 }
 
+// Bekannte, eigenständig verständliche Ayetler für "Günün Ayeti". Der Text wird
+// immer aus der Kur'an-Datenbank geladen, nicht von der KI geschrieben.
+const DAILY_AYAH_REFS = [
+    '2:152', '2:153', '2:186', '2:201', '2:255', '2:286', '3:8', '3:26', '3:139', '3:159', '3:173', '3:185',
+    '3:200', '4:36', '6:162', '7:23', '7:56', '9:51', '11:6', '13:11', '13:28', '14:7', '16:97', '16:128',
+    '17:23', '17:80', '20:114', '21:87', '25:63', '25:74', '28:24', '29:45', '29:69', '33:41', '39:53', '40:60',
+    '41:30', '49:10', '49:13', '50:16', '57:4', '59:18', '64:16', '65:3', '67:2', '93:5', '94:5', '94:6',
+];
+// Günün Hadisi: Nevevî'nin Kırk Hadisi (42) und 40 Kudsî Hadis, täglich rotierend.
+const DAILY_HADITH_POOL: { book: 'nawawi' | 'qudsi'; n: number }[] = [
+    ...Array.from({ length: 42 }, (_, i) => ({ book: 'nawawi' as const, n: i + 1 })),
+    ...Array.from({ length: 40 }, (_, i) => ({ book: 'qudsi' as const, n: i + 1 })),
+];
+
 interface AyetInspiration {
     type: 'Ayet';
+    url?: string;
     arabicText: string;
     text: string;
     source: string;
@@ -43,6 +60,8 @@ interface AyetInspiration {
 }
 interface HadisInspiration {
     type: 'Hadis';
+    url?: string;
+    verifiedData?: VerifiedHadith;
     arabicText: string;
     text: string; // This is the turkishText for display
     source: string;
@@ -353,61 +372,64 @@ const App: React.FC = () => {
     const fetchNewInspiration = useCallback(async () => {
         setIsInspirationLoading(true);
         try {
-            if (!ai.current) {
-                throw new Error("Google Gemini API anahtarı yapılandırılmamış (VITE_API_KEY).");
-            }
             const today = new Date().toDateString();
-            const prompt = `Bugünün ilhamı için, önce belirli bir konuda (örneğin sabır, şükür, namaz, sadaka gibi) bir Kur'an ayeti seç. Bugünün tarihi ${new Date().toLocaleDateString('tr-TR')}, bu yüzden dünden farklı bir konu seçmeye çalış. Ardından, SEÇTİĞİN BU AYETTEKİ KONUYU DOĞRUDAN AÇIKLAYAN, DETAYLANDIRAN VEYA UYGULAMASINI GÖSTEREN sahih bir Hadis-i Şerif bul. Ayet ve hadis arasındaki bağlantı çok güçlü ve net olmalı. Bu ikisini tek bir JSON objesi olarak, başka hiçbir açıklama yapmadan döndür. ÖNEMLİ: Döndürülen JSON içindeki 'text' alanları (hem ayet hem de hadis için) MUTLAKA Türkçe olmalıdır. JSON objesi 'ayet' ve 'hadis' anahtarlarını içermelidir. Ayetin 'source' alanına Sure adını ve ayet numarasını yaz (örn: 'Bakara Suresi, 255. Ayet'). Hadisin 'sourceDetails' objesine ana koleksiyon (book), bölüm (chapter), hadis numarası (hadithNumber) ve MÜMKÜNSE cilt (volume) ile sayfa numarası (pageNumber) bilgilerini ekle. JSON'un şu yapıda olduğundan emin ol: { "ayet": { "type": "Ayet", "arabicText": "...", "text": "...", "source": "...", "surahNumber": 2, "ayahInSurah": 255 }, "hadis": { "type": "Hadis", "arabicText": "...", "text": "...", "source": "...", "narrator": "...", "sourceDetails": { "book": "...", "chapter": "...", "hadithNumber": "..." } } }`;
+            // Tagesindex nach Ortszeit, damit um Mitternacht gewechselt wird.
+            const now = new Date();
+            const dayIndex = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86_400_000);
+            const ayahRef = DAILY_AYAH_REFS[dayIndex % DAILY_AYAH_REFS.length];
+            const pick = DAILY_HADITH_POOL[dayIndex % DAILY_HADITH_POOL.length];
 
-            const response = await ai.current.models.generateContent({
-                model: await getGeminiModel(),
-                contents: prompt,
-                config: {
-                    temperature: 0.7,
-                }
-            });
+            const [ayah, hadith] = await Promise.all([
+                fetchVerifiedAyah(ayahRef),
+                fetchVerifiedHadith({ id: `${pick.book}:${pick.n}`, book: pick.book, hadithNumber: pick.n, gradeClass: 'unknown' }),
+            ]);
+            if (!ayah || !hadith) throw new Error('Günün içeriği yüklenemedi.');
 
-            // Clean the response text to ensure it's valid JSON
-            let jsonString = response.text.trim();
-            const jsonMatch = jsonString.match(/\{[\s\S]*\}/);
-            if (!jsonMatch) {
-                throw new Error("AI did not return a valid JSON object.");
-            }
-            jsonString = jsonMatch[0];
-
-            const data: DailyInspiration = JSON.parse(jsonString);
-
-            // Extra validation to ensure data is complete before setting state
-            if (!data || !data.ayet || !data.hadis || !data.ayet.arabicText || !data.hadis.text || !data.hadis.sourceDetails) {
-                throw new Error("Incomplete data received from AI.");
-            }
-
-            setInspiration(data);
-            localStorage.setItem('dailyInspiration', JSON.stringify({ date: today, data }));
-
-        } catch (e) {
-            console.error("Inspiration fetch error:", e);
-            setInspiration({
+            const data: DailyInspiration = {
                 ayet: {
                     type: 'Ayet',
-                    arabicText: 'ٱللَّهُ لَآ إِلَٰهَ إِلَّا هُوَ ٱلْحَىُّ ٱلْقَيُّومُ',
-                    text: 'Allah, O’ndan başka ilah yoktur; diridir, her şeyin varlığı O’na bağlı ve dayalıdır.',
-                    source: 'Bakara Suresi, 255. Ayet',
-                    surahNumber: 2,
-                    ayahInSurah: 255
+                    arabicText: ayah.arabicText,
+                    text: ayah.turkishText,
+                    source: `${ayah.surahName} Sûresi, ${ayah.ayah}. Ayet`,
+                    surahNumber: ayah.surah,
+                    ayahInSurah: ayah.ayah,
+                    url: ayah.url,
                 },
                 hadis: {
                     type: 'Hadis',
-                    arabicText: "مَنْ قَرَأَ آيَةَ الْكُرْسِيِّ دُبُرَ كُلِّ صَلَاةٍ مَكْتُوبَةٍ لَمْ يَمْنَعْهُ مِنْ دُخُولِ الْجَنَّةِ إِلَّا أَنْ يَمُوتَ",
-                    text: "Her kim farz namazın peşinden Ayete’l-Kürsi’yi okursa, onunla cennete girmesi arasında ölümden başka bir engel yoktur.",
-                    source: "Nesai, es-Sünenü’l-Kübra",
-                    narrator: "Ebu Ümame (r.a.)",
-                    sourceDetails: {
-                        book: "Nesai, es-Sünenü’l-Kübra",
-                        chapter: "Amelü’l-yevm ve’l-leyle",
-                        hadithNumber: "9848"
-                    }
-                }
+                    arabicText: hadith.arabicText,
+                    text: hadith.turkishText || hadith.englishText || '',
+                    source: `${hadith.bookName}, No: ${hadith.displayNumber}`,
+                    narrator: '',
+                    sourceDetails: { book: hadith.bookName, chapter: hadith.sectionName || '', hadithNumber: hadith.displayNumber },
+                    url: hadith.url,
+                    verifiedData: hadith,
+                },
+            };
+            setInspiration(data);
+            try { localStorage.setItem('dailyInspirationV2', JSON.stringify({ date: today, data })); } catch { /* Speicher voll */ }
+        } catch (e) {
+            console.error("Inspiration fetch error:", e);
+            // Offline-Rückfall: fester, geprüfter Inhalt (Bakara 255; Nevevî 1).
+            setInspiration({
+                ayet: {
+                    type: 'Ayet',
+                    arabicText: 'ٱللَّهُ لَآ إِلَٰهَ إِلَّا هُوَ ٱلْحَىُّ ٱلْقَيُّومُ',
+                    text: 'Allah, O\'ndan başka hiçbir ilah olmayandır. Diridir, kayyûmdur.',
+                    source: 'Bakara Sûresi, 255. Ayet (başı)',
+                    surahNumber: 2,
+                    ayahInSurah: 255,
+                    url: 'https://quran.com/2/255',
+                },
+                hadis: {
+                    type: 'Hadis',
+                    arabicText: 'إِنَّمَا الْأَعْمَالُ بِالنِّيَّاتِ، وَإِنَّمَا لِكُلِّ امْرِئٍ مَا نَوَى',
+                    text: 'Ameller ancak niyetlere göredir. Herkese ancak niyet ettiği şey vardır.',
+                    source: 'Sahîh-i Buhârî, No: 1',
+                    narrator: '',
+                    sourceDetails: { book: 'Sahîh-i Buhârî', chapter: '', hadithNumber: '1' },
+                    url: 'https://sunnah.com/bukhari:1',
+                },
             });
         } finally {
             setIsInspirationLoading(false);
@@ -433,18 +455,17 @@ const App: React.FC = () => {
         if (!inspiration || isNavigating) return;
         setIsNavigating(true);
         try {
-            const hadithResult: HadithResult = {
-                arabicText: inspiration.hadis.arabicText,
-                turkishText: inspiration.hadis.text,
-                narrator: inspiration.hadis.narrator,
-                source: inspiration.hadis.sourceDetails
-            };
-
+            const verified = inspiration.hadis.verifiedData;
+            if (!verified) {
+                if (inspiration.hadis.url) window.open(inspiration.hadis.url, '_blank', 'noopener');
+                setIsNavigating(false);
+                return;
+            }
             const historyItem = {
                 id: `daily-${new Date().toISOString().split('T')[0]}`,
                 question: `Günün Hadisi: ${inspiration.hadis.source}`,
                 customTitle: `Günün Hadisi: ${inspiration.hadis.source}`,
-                responses: [{ hadiths: [hadithResult], hasMore: false }]
+                responses: [{ verifiedHadiths: [verified], hasMore: false }]
             };
 
             sessionStorage.setItem('importedDataFor_hadith', JSON.stringify(historyItem));
@@ -607,7 +628,7 @@ const App: React.FC = () => {
             );
 
             const loadInspiration = () => {
-                const cached = localStorage.getItem('dailyInspiration');
+                const cached = localStorage.getItem('dailyInspirationV2');
                 const today = new Date().toDateString();
                 if (cached) {
                     try {
@@ -717,7 +738,7 @@ const App: React.FC = () => {
                 'quranBookmarks',
                 'peygamberlerLastProphet',
                 'peygamberlerHistory',
-                'dailyInspiration',
+                'dailyInspirationV2',
             ];
 
             keysToBackup.forEach(key => {
@@ -1017,20 +1038,19 @@ const App: React.FC = () => {
                                         <hr className="my-4 border-gray-200 dark:border-gray-700" />
 
                                         <div onClick={handleHadisClick} className="cursor-pointer group">
-                                            <h2 className="text-lg font-bold text-teal-600 dark:text-teal-400 mb-2 group-hover:text-teal-500">İlgili Hadis-i Şerif</h2>
+                                            <h2 className="text-lg font-bold text-teal-600 dark:text-teal-400 mb-2 group-hover:text-teal-500">Günün Hadisi</h2>
                                             {inspiration.hadis.arabicText && (
-                                                <p dir="rtl" className="font-amiri text-xl text-right mb-3 text-gray-800 dark:text-gray-200">{inspiration.hadis.arabicText}</p>
+                                                <p dir="rtl" lang="ar" className="font-amiri text-xl text-right mb-3 text-gray-800 dark:text-gray-200 line-clamp-3">{inspiration.hadis.arabicText}</p>
                                             )}
                                             <blockquote className="italic text-gray-600 dark:text-gray-300">"{inspiration.hadis.text}"</blockquote>
                                             <p className="text-right text-sm font-semibold text-gray-500 dark:text-gray-400 mt-2">
-                                                - {[
-                                                    inspiration.hadis.sourceDetails.book,
-                                                    inspiration.hadis.sourceDetails.chapter,
-                                                    inspiration.hadis.sourceDetails.volume ? `Cilt: ${inspiration.hadis.sourceDetails.volume}` : null,
-                                                    inspiration.hadis.sourceDetails.hadithNumber ? `No: ${inspiration.hadis.sourceDetails.hadithNumber}` : null,
-                                                    inspiration.hadis.sourceDetails.pageNumber ? `Sayfa: ${inspiration.hadis.sourceDetails.pageNumber}` : null,
-                                                ].filter(Boolean).join(', ')}
+                                                - {inspiration.hadis.source}
                                             </p>
+                                            {inspiration.hadis.url && (
+                                                <p className="text-right mt-1">
+                                                    <a href={inspiration.hadis.url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} className="inline-flex items-center min-h-11 text-sm font-semibold text-teal-700 dark:text-teal-400 hover:underline">Kaynakta aç ↗</a>
+                                                </p>
+                                            )}
                                         </div>
 
                                     </div>

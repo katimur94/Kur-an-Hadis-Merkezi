@@ -55,9 +55,50 @@ export interface HadithResult {
     source: SourceInfo;
 }
 
+export type HadithGradeClass = 'sahih' | 'hasan' | 'daif' | 'mawdu' | 'mauquf' | 'unknown';
+
+/** Ein Hadis, dessen Text direkt aus der Hadis-Datenbank stammt (nicht von der KI geschrieben). */
+export interface VerifiedHadith {
+    id: string;              // "bukhari:52"
+    book: string;            // Schlüssel der Sammlung
+    bookName: string;        // "Sahîh-i Buhârî"
+    hadithNumber: number;    // Nummer im Datensatz
+    displayNumber: string;   // Nummer, wie sie in Büchern/sunnah.com steht
+    arabicText: string;
+    turkishText?: string;
+    englishText?: string;
+    grades: { name: string; grade: string }[];
+    gradeClass: HadithGradeClass;
+    sectionName?: string;
+    url: string;             // sunnah.com
+    note?: string;           // KI: warum dieser Hadis zur Frage passt
+}
+
+/** Ein Ayet, dessen Text direkt aus der Kur'an-Datenbank stammt. */
+export interface VerifiedAyah {
+    ref: string;             // "2:183"
+    surah: number;
+    ayah: number;
+    surahName: string;
+    surahArabicName: string;
+    arabicText: string;
+    turkishText: string;     // Diyanet meali
+    page?: number;
+    globalNumber?: number;
+    url: string;
+    note?: string;
+}
+
 export interface AIHadithResponse {
-    hadiths: HadithResult[];
+    /** Alte, von der KI geschriebene Hadise (nur noch in alten Verlaufseinträgen). */
+    hadiths?: HadithResult[];
+    /** Neue, aus der Datenbank geprüfte Hadise. */
+    verifiedHadiths?: VerifiedHadith[];
     hasMore: boolean;
+    /** Suchbegriffe, mit denen "Daha fazla" weitersucht. */
+    keywords?: string[];
+    shownIds?: string[];
+    emptyReason?: string;
 }
 
 export interface FiqhSourceInfo {
@@ -111,8 +152,15 @@ export interface FiqhQuranVerse {
 export interface FiqhResponse {
     summary: string;
     madhahibPositions: MadhabPosition[];
-    relevantHadiths: FiqhHadith[];
-    relevantQuranVerses: FiqhQuranVerse[];
+    /** Alte KI-Hadise (nur in alten Verlaufseinträgen). */
+    relevantHadiths?: FiqhHadith[];
+    /** Alte KI-Ayetler (nur in alten Verlaufseinträgen). */
+    relevantQuranVerses?: FiqhQuranVerse[];
+    /** Neu: geprüfte Belege. */
+    verified?: boolean;
+    hadithEvidence?: VerifiedHadith[];
+    quranEvidence?: VerifiedAyah[];
+    evidenceNote?: string;
 }
 
 
@@ -163,6 +211,10 @@ export interface ArastirmaKuranDelili {
     referans: string;
     arapca: string;
     meal: string;
+    sure?: number;
+    ayet?: number;
+    url?: string;
+    dogrulandi?: boolean;
 }
 
 export interface ArastirmaHadisDelili {
@@ -170,6 +222,9 @@ export interface ArastirmaHadisDelili {
     arapca: string;
     turkce: string;
     rivayetEden?: string;
+    url?: string;
+    derece?: string;
+    dogrulandi?: boolean;
 }
 
 export interface ArastirmaFikihHukmu {
@@ -204,6 +259,9 @@ export interface ArastirmaRaporu {
   fikihHukumleri?: ArastirmaFikihHukmu[];
   risaleINurPerspektifi?: ArastirmaRisalePerspektifi;
   ilgiliDualar?: ArastirmaIlgiliDua[];
+  hadisAramaKelimeleri?: string[];
+  /** true = Ayet/Hadis-Belege wurden aus Datenbanken geprüft. */
+  dogrulandi?: boolean;
 }
 
 export interface IlmiArastirmaHistoryItem {

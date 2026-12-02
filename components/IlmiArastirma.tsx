@@ -1,11 +1,14 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Type } from "@google/genai";
+import { Type } from '../services/schemaType';
+import { verifyAyahItems, findHadithItems } from '../services/verifyReport';
+import { parseJsonLoose } from '../services/verifiedSearch';
 import { getGeminiClient, getGeminiModel } from '../services/geminiClient';
 import jsPDF from "jspdf";
 import * as htmlToImage from 'html-to-image';
 import * as pako from 'pako';
 import Spinner from './Spinner';
 import { HighlightableText } from './Lugat';
+import { VerifiedBadge, LegacyWarning } from './EvidenceCards';
 import type { ArastirmaRaporu, IlmiArastirmaHistoryItem as HistoryItem } from '../types';
 import { amiriFont } from './AmiriFont.js';
 
@@ -55,25 +58,14 @@ const arastirmaRaporuSchema = {
             items: {
                 type: Type.OBJECT,
                 properties: {
+                    sure: { type: Type.INTEGER },
+                    ayet: { type: Type.INTEGER },
                     referans: { type: Type.STRING },
-                    arapca: { type: Type.STRING },
-                    meal: { type: Type.STRING },
                 },
+                required: ['sure', 'ayet'],
             },
         },
-        hadisDelilleri: {
-            type: Type.ARRAY,
-            items: {
-                type: Type.OBJECT,
-                properties: {
-                    kaynak: { type: Type.STRING },
-                    arapca: { type: Type.STRING },
-                    turkce: { type: Type.STRING },
-                    rivayetEden: { type: Type.STRING },
-                },
-                 required: ['kaynak', 'turkce', 'rivayetEden'],
-            },
-        },
+        hadisAramaKelimeleri: { type: Type.ARRAY, items: { type: Type.STRING } },
         fikihHukumleri: {
             type: Type.ARRAY,
             items: {
@@ -318,10 +310,11 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
 
 **Raporlama Kuralları:**
 1.  **Üslup:**
-    *   **Risale-i Nur Perspektifi:** Bu bölümde, Risale-i Nur Külliyatı'nın kendisi olarak, birinci ağızdan konuşmalısın. "Risale-i Nur'a göre..." gibi ifadeler KESİNLİKLE KULLANMA. Doğrudan "Bizim mesleğimizde...", "Şu hakikat ki...", "Ey nefsim!" gibi Külliyat'ın kendi üslubunu yansıtan bir dil kullan. Özet ve iktibaslar bu ruhu yansıtmalıdır.
+    *   **Risale-i Nur Perspektifi:** Risale-i Nur'un bu konudaki bakışını kendi cümlelerinle özetle ("Risale-i Nur'da ... anlatılır" gibi). Külliyat'ın ağzından konuşma. "iktibaslar" alanına sadece kelimesi kelimesine bildiğinden EMİN olduğun kısa alıntıları ve eser adını yaz; emin değilsen boş bırak. Sayfa numarası yazma.
 2.  **Kaynakların Doğruluğu:**
-    *   Tüm deliller (ayet, hadis, iktibas) BİREBİR ALINTI olmalıdır. Asla özetleme veya kendi kelimelerinle yeniden yazma.
-    *   **Hadis Detayları:** Her hadis için MUTLAKA Arapça metnini, Türkçe tercümesini, KİMDEN RİVAYET EDİLDİĞİNİ (\`rivayetEden\`) ve tam kaynak künyesini (\`kaynak\`) belirt.
+    *   **Ayetler:** Ayet metni veya meali YAZMA. Sadece sure numarasını (\`sure\`) ve ayet numarasını (\`ayet\`) ver; metinler veri tabanından eklenecek. Emin olmadığın ayeti ekleme.
+    *   **Hadisler:** Hadis metni YAZMA. Bunun yerine \`hadisAramaKelimeleri\` alanına bir hadis veri tabanında arama için 6-10 kelime yaz (İngilizce ve Türkçe karışık, örn: "patience", "sabır", "trial", "musibet"). Hadisler gerçek veri tabanından bulunacak.
+    *   Fıkıh hükümlerinde kaynak olarak sadece eserin adını yaz; cilt veya sayfa numarası yazma.
 3.  **Kapsamlılık:**
     *   Her bir bölümü (Kur'an, Hadis, Fıkıh, Risale) konuyla ilgili en alakalı ve güçlü delillerle doldur. Yüzeysel kalma.
     *   Fıkıh bölümünde Dört Mezhebin görüşlerini delilleriyle birlikte sunmaya çalış.
@@ -341,7 +334,13 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
                     responseSchema: arastirmaRaporuSchema
                 }
             });
-            const data: ArastirmaRaporu = JSON.parse(response.text.trim());
+            const raw: ArastirmaRaporu = parseJsonLoose<ArastirmaRaporu>(response.text);
+            // Belege prüfen: Ayet-Texte aus der Kur'an-Datenbank, Hadise aus der Hadis-Datenbank.
+            const [kuranDelilleri, hadisDelilleri] = await Promise.all([
+                verifyAyahItems(raw.kuranDelilleri, 6).catch(() => []),
+                findHadithItems(query, raw.hadisAramaKelimeleri, 4).catch(() => []),
+            ]);
+            const data: ArastirmaRaporu = { ...raw, kuranDelilleri, hadisDelilleri, dogrulandi: true };
             const newAiMessage: Message = { role: 'model', content: data };
             setMessages(prev => [...prev, newAiMessage]);
             
@@ -350,6 +349,7 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
             setActiveHistoryId(newHistoryItem.id);
 
         } catch (err) {
+            console.error('Ilmi arastirma error:', err);
             setError("Araştırma yapılırken bir hata oluştu. Lütfen daha spesifik bir soruyla tekrar deneyin.");
         } finally {
             setIsLoading(false);
@@ -567,7 +567,8 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
                                     <button onClick={() => handleExport(index, 'pdf')} disabled={!!exportingState} className="flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-gray-200 dark:bg-gray-700 rounded-md hover:bg-gray-300 dark:hover:bg-gray-600 disabled:opacity-50">{exportingState?.index === index && exportingState.type === 'pdf' ? <MiniSpinner /> : <FileIcon className="w-5 h-5" />} PDF İndir</button>
                                 </div>
                                 <div ref={el => { raporRefs.current[index] = el; }} className="p-4 sm:p-8 bg-white dark:bg-gray-800 rounded-lg shadow-lg">
-                                    <h1 className="text-4xl font-bold text-center mb-8 text-teal-600 dark:text-teal-400">{msg.content.konuBasligi}</h1>
+                                    <h1 className="text-2xl sm:text-4xl font-bold text-center mb-8 text-teal-600 dark:text-teal-400">{msg.content.konuBasligi}</h1>
+                                    {!msg.content.dogrulandi && <div className="mb-6"><LegacyWarning /></div>}
                                     {msg.content.girisOzeti && (
                                         <section className="mb-8 p-6 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
                                             <h2 className="text-2xl font-semibold mb-4 border-b-2 border-teal-500 pb-2">Özet</h2>
@@ -575,11 +576,11 @@ const IlmiArastirma: React.FC<{ onGoHome: () => void; }> = ({ onGoHome }) => {
                                         </section>
                                     )}
                                     {msg.content.adimAdimAnlatim?.length > 0 && <section className="mb-8"><h2 className="text-2xl font-semibold mb-4 border-b-2 border-teal-500 pb-2">Adım Adım Uygulama</h2><ol className="list-decimal list-inside space-y-4">{msg.content.adimAdimAnlatim?.map((item, i) => (<li key={i} className="text-lg"><strong className="font-semibold">{item.adim}:</strong> <HighlightableText>{item.aciklama}</HighlightableText></li>))}</ol></section>}
-                                    {msg.content.kuranDelilleri?.length > 0 && <section className="mb-8"><h2 className="text-2xl font-semibold mb-4 border-b-2 border-teal-500 pb-2">Kur'an'dan Deliller</h2>{msg.content.kuranDelilleri?.map((item, i) => (<div key={i} className="p-4 mb-4 border-r-4 border-green-500 bg-green-50 dark:bg-gray-700/50 rounded-r-lg"><p dir="rtl" className="font-amiri text-2xl text-right mb-2">{item.arapca}</p><p className="italic">"<HighlightableText>{item.meal}</HighlightableText>"</p><p className="text-right text-sm font-semibold mt-2">{item.referans}</p></div>))}</section>}
-                                    {msg.content.hadisDelilleri?.length > 0 && <section className="mb-8"><h2 className="text-2xl font-semibold mb-4 border-b-2 border-teal-500 pb-2">Hadis-i Şeriflerden Deliller</h2>{msg.content.hadisDelilleri?.map((item, i) => (<div key={i} className="p-4 mb-4 border-r-4 border-blue-500 bg-blue-50 dark:bg-gray-700/50 rounded-r-lg">{item.arapca && <p dir="rtl" className="font-amiri text-xl text-right mb-2">{item.arapca}</p>}{item.rivayetEden && <p className="font-semibold text-sm text-gray-600 dark:text-gray-400 mb-2">{item.rivayetEden} rivayet ediyor:</p>}<p className="italic">"<HighlightableText>{item.turkce}</HighlightableText>"</p><p className="text-right text-sm font-semibold mt-2">{item.kaynak}</p></div>))}</section>}
+                                    {msg.content.kuranDelilleri?.length > 0 && <section className="mb-8"><h2 className="text-2xl font-semibold mb-4 border-b-2 border-teal-500 pb-2">Kur'an'dan Deliller</h2>{msg.content.kuranDelilleri?.map((item, i) => (<div key={i} className="p-4 mb-4 border-r-4 border-green-500 bg-green-50 dark:bg-gray-700/50 rounded-r-lg">{item.dogrulandi && <div className="mb-2"><VerifiedBadge label="Kur'an veri tabanından" /></div>}<p dir="rtl" lang="ar" className="font-amiri text-2xl text-right mb-2 leading-loose">{item.arapca}</p><p className="italic">"<HighlightableText>{item.meal}</HighlightableText>"</p><p className="text-right text-sm font-semibold mt-2">{item.referans}{item.dogrulandi && <span className="block text-xs font-normal opacity-70">Meal: Diyanet İşleri Başkanlığı</span>}</p>{item.url && <p className="text-right"><a href={item.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-11 text-sm font-semibold text-teal-700 dark:text-teal-400 hover:underline">quran.com'da aç ↗</a></p>}</div>))}</section>}
+                                    {msg.content.hadisDelilleri?.length > 0 && <section className="mb-8"><h2 className="text-2xl font-semibold mb-4 border-b-2 border-teal-500 pb-2">Hadis-i Şeriflerden Deliller</h2>{msg.content.hadisDelilleri?.map((item, i) => (<div key={i} className="p-4 mb-4 border-r-4 border-blue-500 bg-blue-50 dark:bg-gray-700/50 rounded-r-lg">{item.dogrulandi && <div className="mb-2 flex flex-wrap gap-2"><VerifiedBadge />{item.derece && <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-gray-100 dark:bg-gray-700">{item.derece}</span>}</div>}{item.rivayetEden && <p className="font-semibold text-sm text-gray-600 dark:text-gray-400 mb-2">{item.rivayetEden} rivayet ediyor:</p>}<p className="leading-relaxed">"<HighlightableText>{item.turkce}</HighlightableText>"</p>{item.arapca && <p dir="rtl" lang="ar" className="font-amiri text-xl text-right mt-3 leading-loose line-clamp-4">{item.arapca}</p>}<p className="text-right text-sm font-semibold mt-2">{item.kaynak}</p>{item.url && <p className="text-right"><a href={item.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-11 text-sm font-semibold text-teal-700 dark:text-teal-400 hover:underline">Kaynakta aç ↗</a></p>}</div>))}</section>}
                                     {msg.content.fikihHukumleri?.length > 0 && <section className="mb-8"><h2 className="text-2xl font-semibold mb-4 border-b-2 border-teal-500 pb-2">Fıkıh Hükümleri (Mezheplere Göre)</h2><div className="grid md:grid-cols-2 gap-4">{msg.content.fikihHukumleri?.map((item, i) => (<div key={i} className="p-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg"><h3 className="font-bold text-lg text-teal-600 dark:text-teal-400">{item.mezhep}</h3><p className="mt-2"><HighlightableText>{item.hukum}</HighlightableText></p><p className="text-right text-xs font-mono text-gray-500 dark:text-gray-400 mt-2">Kaynak: {item.kaynak}</p></div>))}</div></section>}
-                                    {msg.content.risaleINurPerspektifi && (msg.content.risaleINurPerspektifi.ozet || msg.content.risaleINurPerspektifi.iktibaslar?.length > 0) && <section className="mb-8"><h2 className="text-2xl font-semibold mb-4 border-b-2 border-teal-500 pb-2">Risale-i Nur Perspektifi</h2>{msg.content.risaleINurPerspektifi.ozet && <p className="italic mb-4"><HighlightableText>{msg.content.risaleINurPerspektifi.ozet}</HighlightableText></p>}{msg.content.risaleINurPerspektifi.iktibaslar?.map((item, i) => (<div key={i} className="p-4 border-r-4 border-purple-500 bg-purple-50 dark:bg-gray-700/50 rounded-r-lg mt-2"><p className="leading-relaxed">"<HighlightableText>{item.metin}</HighlightableText>"</p><p className="text-right text-sm font-semibold mt-2">{item.kaynak}</p></div>))}</section>}
-                                    {msg.content.ilgiliDualar?.length > 0 && <section><h2 className="text-2xl font-semibold mb-4 border-b-2 border-teal-500 pb-2">İlgili Dualar</h2>{msg.content.ilgiliDualar?.map((item, i) => (<div key={i} className="p-4 mb-4 border-r-4 border-amber-500 bg-amber-50 dark:bg-gray-700/50 rounded-r-lg"><p dir="rtl" className="font-amiri text-2xl text-right mb-2">{item.arapca}</p><p className="italic text-sm text-gray-500 dark:text-gray-400 text-right mb-2">{item.okunus}</p><p className="italic">"<HighlightableText>{item.anlam}</HighlightableText>"</p><p className="text-right text-sm font-semibold mt-2">{item.kaynak}</p></div>))}</section>}
+                                    {msg.content.risaleINurPerspektifi && (msg.content.risaleINurPerspektifi.ozet || msg.content.risaleINurPerspektifi.iktibaslar?.length > 0) && <section className="mb-8"><h2 className="text-2xl font-semibold mb-1 border-b-2 border-teal-500 pb-2">Risale-i Nur Perspektifi</h2><p className="text-xs text-gray-500 dark:text-gray-400 mb-3">Yapay zekâ özeti; alıntılar doğrulanmamıştır. <a className="underline" href={`https://www.google.com/search?q=${encodeURIComponent('site:erisale.com ' + (msg.content.konuBasligi || ''))}`} target="_blank" rel="noopener noreferrer">erisale.com'da ara ↗</a></p>{msg.content.risaleINurPerspektifi.ozet && <p className="italic mb-4"><HighlightableText>{msg.content.risaleINurPerspektifi.ozet}</HighlightableText></p>}{msg.content.risaleINurPerspektifi.iktibaslar?.map((item, i) => (<div key={i} className="p-4 border-r-4 border-purple-500 bg-purple-50 dark:bg-gray-700/50 rounded-r-lg mt-2"><p className="leading-relaxed">"<HighlightableText>{item.metin}</HighlightableText>"</p><p className="text-right text-sm font-semibold mt-2">{item.kaynak}</p></div>))}</section>}
+                                    {msg.content.ilgiliDualar?.length > 0 && <section><h2 className="text-2xl font-semibold mb-1 border-b-2 border-teal-500 pb-2">İlgili Dualar</h2><p className="text-xs text-gray-500 dark:text-gray-400 mb-3">Dua metinleri yapay zekâ tarafından yazılmıştır; okumadan önce kaynağından kontrol edin.</p>{msg.content.ilgiliDualar?.map((item, i) => (<div key={i} className="p-4 mb-4 border-r-4 border-amber-500 bg-amber-50 dark:bg-gray-700/50 rounded-r-lg"><p dir="rtl" className="font-amiri text-2xl text-right mb-2">{item.arapca}</p><p className="italic text-sm text-gray-500 dark:text-gray-400 text-right mb-2">{item.okunus}</p><p className="italic">"<HighlightableText>{item.anlam}</HighlightableText>"</p><p className="text-right text-sm font-semibold mt-2">{item.kaynak}</p></div>))}</section>}
                                 </div>
                             </div>)}
                         </div>

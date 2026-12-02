@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Type } from "@google/genai";
+import { Type } from "../services/schemaType";
 import { getGeminiClient, getGeminiModel } from '../services/geminiClient';
 import { getSurahList, getPageDetail, getSurahDetailForPageJump } from '../services/api';
 import { surahPageRanges } from '../services/quranData';

@@ -15,6 +15,31 @@ const MODEL_CANDIDATES: readonly string[] = [
 ];
 const FALLBACK_MODEL = MODEL_CANDIDATES[1];
 
+// Nur diese Modelle dürfen über den Proxy angefragt werden (Schutz vor Missbrauch
+// mit teuren Modellen oder fremden Zwecken). Kostenloses AI-Studio-Kontingent.
+const ALLOWED_MODELS = new Set<string>(MODEL_CANDIDATES);
+
+// Obergrenze für die Antwortlänge, damit einzelne Anfragen das Kontingent nicht leeren.
+const MAX_OUTPUT_TOKENS = 16384;
+
+// Einfache Mengenbegrenzung pro IP und warmer Instanz (best effort, kein Login nötig).
+const RATE_PER_MINUTE = 20;
+const RATE_PER_DAY = 400;
+const requestLog = new Map<string, number[]>();
+const isRateLimited = (ip: string): boolean => {
+    const now = Date.now();
+    const list = (requestLog.get(ip) ?? []).filter(t => now - t < 24 * 60 * 60 * 1000);
+    const lastMinute = list.filter(t => now - t < 60_000).length;
+    if (lastMinute >= RATE_PER_MINUTE || list.length >= RATE_PER_DAY) {
+        requestLog.set(ip, list);
+        return true;
+    }
+    list.push(now);
+    requestLog.set(ip, list);
+    if (requestLog.size > 10_000) requestLog.clear();
+    return false;
+};
+
 // Netlify Functions akzeptieren ~6 MB Payload; etwas Puffer für Header/JSON-Overhead lassen.
 const MAX_BODY_BYTES = 5.5 * 1024 * 1024;
 
@@ -41,7 +66,7 @@ const getAllowedOrigin = (req: Request): string | null => {
     return null;
 };
 
-export default async (req: Request): Promise<Response> => {
+export default async (req: Request, context?: { ip?: string }): Promise<Response> => {
     const origin = req.headers.get('origin');
     const allowedOrigin = getAllowedOrigin(req);
     const corsHeaders: Record<string, string> = allowedOrigin
@@ -61,6 +86,11 @@ export default async (req: Request): Promise<Response> => {
     }
     if (origin && !allowedOrigin) {
         return jsonResponse(403, { error: 'Forbidden origin' }, corsHeaders);
+    }
+
+    const clientIp = context?.ip || req.headers.get('x-nf-client-connection-ip') || 'unknown';
+    if (isRateLimited(clientIp)) {
+        return jsonResponse(429, { error: 'Çok sık istek gönderildi. Lütfen bir dakika bekleyip tekrar deneyin.' }, corsHeaders);
     }
 
     const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY;
@@ -103,12 +133,30 @@ export default async (req: Request): Promise<Response> => {
         return jsonResponse(400, { error: '"model" ve "contents" alanları zorunludur.' }, corsHeaders);
     }
 
+    if (!ALLOWED_MODELS.has(model)) {
+        return jsonResponse(400, { error: 'Bu model kullanılamaz.' }, corsHeaders);
+    }
+    const safeConfig = { ...(config && typeof config === 'object' ? config : {}) } as Record<string, unknown>;
+    // Werkzeuge (z. B. Websuche, Code-Ausführung) sind über den öffentlichen Proxy nicht erlaubt.
+    delete safeConfig.tools;
+    delete safeConfig.toolConfig;
+    const requestedMax = Number(safeConfig.maxOutputTokens);
+    safeConfig.maxOutputTokens = Number.isFinite(requestedMax) && requestedMax > 0
+        ? Math.min(requestedMax, MAX_OUTPUT_TOKENS)
+        : MAX_OUTPUT_TOKENS;
+
     try {
-        const response = await ai.models.generateContent({ model, contents, config });
+        const response = await ai.models.generateContent({ model, contents, config: safeConfig });
         return jsonResponse(200, { text: response.text ?? '' }, corsHeaders);
     } catch (err: any) {
         console.error('[gemini fn] generateContent failed', err);
-        const message = typeof err?.message === 'string' ? err.message : 'Gemini isteği başarısız oldu.';
-        return jsonResponse(502, { error: message }, corsHeaders);
+        const raw = typeof err?.message === 'string' ? err.message : '';
+        if (/RESOURCE_EXHAUSTED|quota|429/i.test(raw)) {
+            return jsonResponse(429, { error: 'Yapay zekâ kullanım kotası şu an dolu. Lütfen birkaç dakika sonra tekrar deneyin.' }, corsHeaders);
+        }
+        if (/UNAVAILABLE|overloaded|503/i.test(raw)) {
+            return jsonResponse(503, { error: 'Yapay zekâ servisi şu an yoğun. Lütfen biraz sonra tekrar deneyin.' }, corsHeaders);
+        }
+        return jsonResponse(502, { error: 'Yapay zekâ isteği başarısız oldu.' }, corsHeaders);
     }
 };
