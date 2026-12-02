@@ -204,7 +204,7 @@ export default async (req: Request, context?: { ip?: string }): Promise<Response
             const read = meta
                 .filter(m => /SUCCESS/.test(String(m?.urlRetrievalStatus)) && urls.includes(normUrl(m?.retrievedUrl)))
                 .map(m => normUrl(m.retrievedUrl));
-            return jsonResponse(200, { positions: parseTdvPositions(response.text ?? '', read), read }, corsHeaders);
+            return jsonResponse(200, { positions: parseTdvPositions(response.text ?? '', read), read, tried: urls.length }, corsHeaders);
         } catch (err: any) {
             console.warn('[gemini fn] tdvResearch failed', err?.message ?? err);
             const raw = String(err?.message ?? err);
